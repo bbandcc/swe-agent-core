@@ -6,6 +6,8 @@ This module neither executes code nor establishes output authenticity.
 from dataclasses import dataclass
 import re
 
+from agent.evaluation.native_sympy_log import read_sympy_events
+
 PARSERS = frozenset(('pytest', 'pytest-options', 'pytest-options-v2', 'pytest-v2', 'matplotlib',
                      'seaborn', 'django', 'sympy'))
 STATUSES = 'PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS'
@@ -29,7 +31,8 @@ class NativeLogResult:
 def parse_native_log(parser_id: str, log: str, required_ids: tuple[str, ...]) -> NativeLogResult:
     """Read exact required IDs; never overwrite conflicting or aliased outcomes.
 
-    Repeated identical progress/summary lines are accepted. SKIP/XFAIL/XPASS
+    Repeated identical pytest progress/summary lines are accepted; SymPy rejects
+    repeated progress and treats matching traceback titles as evidence only. SKIP/XFAIL/XPASS
     remain non-passing. Unlike official parsers, no missing-ID fallback or
     last-write-wins behavior is used. Callers must independently validate the
     process lifecycle, exit code, image and candidate execution identity, and
@@ -75,7 +78,14 @@ def parse_native_log(parser_id: str, log: str, required_ids: tuple[str, ...]) ->
             outcomes[identity] = status
         origins[identity] = origin
 
-    previous, context, captured_log = None, '', False
+    if parser_id == 'sympy':
+        events, sympy_issues = read_sympy_events(log)
+        issues.update(sympy_issues)
+        for identity, status, origin in events:
+            observe(identity, status, origin)
+        return result()
+
+    previous, captured_log = None, False
     for raw_line in log.split('\n'):
         if len(raw_line) > 65536:
             issues.add('line_limit'); continue
@@ -96,20 +106,6 @@ def parse_native_log(parser_id: str, log: str, required_ids: tuple[str, ...]) ->
                 if match:
                     status, identity = match.groups()
                     observe(identity, 'FAILED' if status == 'FAIL' else 'ERROR', identity)
-            continue
-        if parser_id == 'sympy':
-            header = re.fullmatch(r'(.+\.py)\[\d+\].*', line)
-            if header: context = header[1]
-            failure = re.fullmatch(r'_+\s+(.+\.py):([^\s]+)\s+_+', line)
-            if failure:
-                path, identity = failure.groups()
-                observe(identity, 'FAILED', path + ':' + identity)
-            match = re.fullmatch(r'(test_\S+)\s+(ok|F|E|XFAIL|SKIP)', line)
-            if match:
-                identity, token = match.groups()
-                observe(identity, {'ok': 'PASSED', 'F': 'FAILED', 'E': 'ERROR',
-                                   'XFAIL': 'XFAIL', 'SKIP': 'SKIPPED'}[token],
-                        context + ':' + identity)
             continue
         if PYTEST_LOG_SECTION.fullmatch(line):
             captured_log = True

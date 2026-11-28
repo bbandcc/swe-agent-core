@@ -37,7 +37,8 @@ def host_identity()->dict[str,str]:
     """Bind actual package lifecycle plus shared native/freeze implementations."""
     package=Path(__file__).resolve().parent;evaluation=package.parent
     shared=('repository_candidate.py','repository_observer.py','native_task_spec.py','native_log.py',
-        'native_result.py','native_observer.py','native_receipts.py','native_runner.py','native_flask_runner.py','native_graph.py')
+        'native_result.py','native_observer.py','native_receipts.py','native_runner.py','native_flask_runner.py',
+        'native_graph.py','native_sympy_log.py')
     paths=sorted(set(package.rglob('*.py'))|{evaluation/name for name in shared})
     if len(paths)>100 or any(not has_single_regular_file_link(p) for p in paths):
         raise ValueError('unsafe_flask_implementation')

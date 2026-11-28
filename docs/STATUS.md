@@ -2,7 +2,7 @@
 
 ## 已实现
 
-- 具体Requests原生候选运行器、真实JUnit桥和原图SQLite接线；共享材料/所有者锁及中断后精确清理。仅属单独协作式研究profile，Mock闭环不算模型成绩，见[原生边界](NATIVE_RESEARCH.md)。
+- 具体Requests与Flask4045原生候选运行器、真实JUnit桥和原图SQLite接线；独立所有者锁及中断后精确清理。Flask完整Mock控制用8次本地SDK响应完成同文件两步编辑，baseline失败→post通过；真实父进程中断仍保留STARTED/无结果、不重放。仅属分别审定的协作式研究profile，Mock闭环不算模型成绩，见[原生边界](NATIVE_RESEARCH.md)。
 
 - Architect→Developer、确定性WorkspaceEditor文件事务、基线/修改后测试和最多两次有限repair。
 - 外部注入模型、工作区和配置；SQLite状态/文件对账、预算账本、运行轨迹与结构化终态。
@@ -13,6 +13,10 @@
 - 独立协作式官方SymPy源码入口：G/O分离、受限Docker、原图/SQLite接线和新预算门槛。结果标注提示范围与非防伪属性，不升级默认生产支持；真实模型效果须另行预登记运行。
 
 ## 已有证据
+
+2026-11-28扩展进度：冻结20个镜像与只读预检均已完成，仍须逐题验收原生环境及执行入口。
+原20题中真实Requests一次失败，8请求峰值保守0.030550元、源未改且清理成功；剩余19槽不含本题重试。
+旧模型结果与本批不混分母；Windows安装与隔离矩阵继续后置。当前具体版本的CI与费用以其独立报告为准。
 
 2026-11-12首个真实DeepSeek Flash任务通过：7请求，输入7607/输出2046 token，baseline失败→post通过，audit/acceptance/cleanup完整。按官方人民币峰值价保守核算0.031582元；不是供应商扣款账单。
 

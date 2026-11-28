@@ -37,6 +37,7 @@ SUPPORTED_TARGETS = (
     'tests.evaluation.test_benchmark_budget',
     'tests.evaluation.test_native_task_spec',
     'tests.evaluation.test_native_log',
+    'tests.evaluation.test_native_sympy_log',
     'tests.evaluation.test_native_result',
     'tests.evaluation.test_attempt_receipts',
     'tests.evaluation.test_native_receipts',
