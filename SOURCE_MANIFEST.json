@@ -1,6 +1,6 @@
 {
   "kind": "PUBLIC_CODE_SNAPSHOT",
-  "source_commit": "7898445468daa1dade080f4afac999cbc1772642",
+  "source_commit": "6c22f233d2a029cc9414de98ff55bafd41118e99",
   "public_parent": "90ff97c041191c34084efd49489067ae0a4510bb",
   "source_files": {
     ".env.example": {
@@ -1148,8 +1148,8 @@
       "bytes": 12455
     },
     "tests/tools/test_workspace_ancestor_types.py": {
-      "sha256": "f3086fa20c56dd7c30937f22aa57f986ab0602b25348b9f00d84ba58a22838d7",
-      "bytes": 6264
+      "sha256": "a412108be2cc9c1f93501cf71f8c25ae344e90310f3100a90d970eaff0891488",
+      "bytes": 6424
     },
     "tests/tools/test_workspace_boundary.py": {
       "sha256": "27932efcd6f236f70e672c75f7dd1a77e88e86c8a28f91ed66c5b3067642c1f6",

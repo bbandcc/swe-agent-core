@@ -15,7 +15,9 @@ class WorkspaceAncestorTypeTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
-        self.root = Path(self.directory.name)
+        # Windows runners may supply an 8.3 TEMP alias; the public resolver
+        # returns the canonical workspace, including long-path expansion.
+        self.root = Path(self.directory.name).resolve()
         (self.root/'src').mkdir()
         self.source = self.root/'src/a.py'
         self.original = b'value=1\n'
