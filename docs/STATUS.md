@@ -2,11 +2,17 @@
 
 ## 当前有效状态（2026-11-29）
 
-原20题评测已使用Requests与Flask4045各一次，均FAILED、0/2解决；12实际请求、峰值保守0.048372元（非账单），原账本剩18槽，已用两题不能重跑。Flask4请求/4563输入1087输出/0.017822元，原始model_output_invalid来自独立scope拒绝；未保留被拒plan，唯一原因未知，不归因workspace前缀。两题均无native baseline/post。
+原4元／20题各一次账本仍仅Requests与Flask4045已运行2/20，均FAILED、已运行样本0/2解决；共12真实请求、峰值保守0.048372元（非账单），RELEASED、无财务UNKNOWN／持有费用、剩18槽，已用两题不重跑。两题均未运行native baseline/post；Flask被拒plan未保存，唯一原因未知，不归因workspace前缀。
 
-固定01bdbb1／公开c3e3962的双平台CI46154705626与146资源独立wheel核验成功，只覆盖该source，不证明后续plan/scope/paths切片。默认Flask Mock8SDK、多文件2文件3atomic/10SDK均为零模型作者控制，真实默认仍8请求。20镜像/只读预检不等于20环境准入。
+core7898445／公开5b05da2的CI46212901584：Ubuntu两套947项选择均919通过／28跳过；Windows947项为937通过／2个新fixture失败／8跳过，pytest未运行，原始报告保留。该source的148资源wheel独立安装及新scope的8SDK Flask原图SQLite Mock已过。仅test setUp规范8.3临时路径的夹具修复已提交6c22f23／公开43831ae，关联39通过／3跳过；其自身CI46242583907已双平台成功：Windows两套各939通过／8跳过、Ubuntu两套各919通过／28跳过，compile通过；该source的148资源发行包与独立安装核验通过，后续NoTLS提取另验。
 
-Pytest9359缓存候选三控制与7拒绝、6容器精确清理已完成，模型请求0；研究提升进行中，提升入口尚未实证，更未完成core graph/SQLite。Windows继续不安装，原安全恢复未完成。当前报告见[继续状态](../research/expansion-20261113/CONTINUATION_20261127.md)、[真实Flask原件](../research/expansion-20261113/REAL_FLASK_20261128.json)、[恢复覆盖矩阵](../research/expansion-20261113/NATIVE_RECOVERY_COVERAGE_20261129.md)；下方历史结果不覆盖本节。
+Pytest9359提升后入口pc-598969c36f24已实证三候选＋7拒绝通过，6容器清理；本机8项数据测试通过，公开材料缺失时4通过／1个合同class明确skip。独立只读审查258ca1c20094在已声明研究合同内无可确认P0/P1；core adapter、caller-held OS锁、独立hard-exit恢复、合并deadline、原图／SQLite仍未接。
+
+SymPy18835新独立研究profile s18835-cf557e8a2c99已AUTHOR_CALIBRATED：完整43项依次42 PASS＋1已知ERROR／43 PASS／42 PASS＋同一ERROR，退出1／0／1，额外test_ibin均PASS，清理完整。20项新增数据／driver与旧core共56通过；生产non_binary_case_status拒绝不变，候选／原图／模型仍未开放，作者gold不算模型成绩。
+
+Xarray Pandas1.4.4首轮下载超时保留；用户随后提供实物，SHA、ZIP／WHEEL／METADATA及1509文件RECORD均已验真。独立binary研究门、guest ABI／889项新配方实测待完成，不放宽纯wheel core。20镜像／只读预检不等于20环境准入；Windows继续不安装，原安全恢复未完成。
+
+当前材料：[继续状态](../research/expansion-20261113/CONTINUATION_20261127.md)、[Pytest提升结果](../research/expansion-20261113/pytest9359_candidate/RESULT.json)、[SymPy研究校准](../research/sympy18835_profile/ERROR_BASELINE_CALIBRATION.json)、[恢复矩阵](../research/expansion-20261113/NATIVE_RECOVERY_COVERAGE_20261129.md)。以下历史证据不覆盖本节。
 
 ## 已实现
 

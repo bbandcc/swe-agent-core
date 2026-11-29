@@ -47,6 +47,7 @@ SUPPORTED_TARGETS = (
     'tests.evaluation.test_native_runner',
     'tests.evaluation.test_native_flask_candidate',
     'tests.evaluation.test_native_flask_ownership',
+    'tests.evaluation.test_native_nontls_lease',
     'tests.evaluation.test_native_flask_container',
     'tests.evaluation.test_native_flask_runner',
     'tests.evaluation.test_native_requests_materials',
