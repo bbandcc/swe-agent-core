@@ -1,6 +1,6 @@
 {
   "kind": "PUBLIC_CODE_SNAPSHOT",
-  "source_commit": "01bdbb187a3966069b15350f5f722a3720e91f20",
+  "source_commit": "7898445468daa1dade080f4afac999cbc1772642",
   "public_parent": "90ff97c041191c34084efd49489067ae0a4510bb",
   "source_files": {
     ".env.example": {
@@ -375,13 +375,21 @@
       "sha256": "829f4a272104bf8cd2207b7a836a3d6cd6d2aaf65e608dc91baad61800b16cee",
       "bytes": 9180
     },
+    "agent/evaluation/repository_plan.py": {
+      "sha256": "728629b2e53b423b0ba1634987c40af356ed7992b29a0134e50e92397845077c",
+      "bytes": 4586
+    },
     "agent/evaluation/repository_runner.py": {
       "sha256": "78fc8caafe30c90b9d9761fb69e832a15f0d2ce3bd49852bdcc49b0b4c588353",
       "bytes": 9615
     },
     "agent/evaluation/repository_runtime.py": {
-      "sha256": "fae08ffe9dcf7d2bc118196476186b46d04c6eaf131b3015f6bb7429a853bc96",
-      "bytes": 8958
+      "sha256": "8314984ae126e22f0a9424c8ffda9a052a0199d7d1e0386d3dee9527570b3dcb",
+      "bytes": 7479
+    },
+    "agent/evaluation/repository_scope.py": {
+      "sha256": "107375b213696b92bc98dc1de1434d43d3955fd4ed153cf0b0bb724de48e2bc6",
+      "bytes": 2240
     },
     "agent/evaluation/swebench_context.py": {
       "sha256": "a06ef503dfb7c18490fc1b3632ab3f9ffcf291a995569c5f0ecd399f6044ca51",
@@ -616,8 +624,8 @@
       "bytes": 1358
     },
     "agent/workspace/paths.py": {
-      "sha256": "8ae7c91ae6f3472b3618e1813de97ac14ff8ac168df73ec28b24b1e7e31fa0fe",
-      "bytes": 13477
+      "sha256": "80740dfc5eea69e619c240675423a9e98c9d4e976670636a0ff79e772a7cc817",
+      "bytes": 14330
     },
     "agent/workspace/policy.py": {
       "sha256": "a443621f61e039cc9257fb617f84d9a8a4520d05835368ee50587c4e188d84d8",
@@ -632,8 +640,8 @@
       "bytes": 2818
     },
     "docs/STATUS.md": {
-      "sha256": "151234cee07b0a1713597d116bbeb572a11642e923afb8add3198349c528f27c",
-      "bytes": 6032
+      "sha256": "a09bcedb464a2429b5ccddc5a9abab51006eb31fc878f833f6c7948d8850aa27",
+      "bytes": 7313
     },
     "docs/SWEBENCH.md": {
       "sha256": "344fb556b4130c478d7bab9a300f0a874e2f5137dd65f405765dec73015d4544",
@@ -780,8 +788,8 @@
       "bytes": 6462
     },
     "tests/editing/test_workspace_editor.py": {
-      "sha256": "cb6b039a80336c1d0eb55fc9eda8948b54223e3b847063458eb843b7e12d7f8d",
-      "bytes": 26682
+      "sha256": "b18dc34a87e7b2fbf68a6255ca297542430f8a79a96424a8b01f4d0f0262e2bc",
+      "bytes": 26681
     },
     "tests/editing/test_write_recovery.py": {
       "sha256": "b16e839bb567b41c610f57691c50dd79a33d64829123e308eb4aaee3feb409d3",
@@ -931,9 +939,17 @@
       "sha256": "e49ca6c06eb0aaf9bbfb847f32f8ff7a9d22ca78e947afbab34bb96d7a94134a",
       "bytes": 7569
     },
+    "tests/evaluation/test_repository_plan_validation.py": {
+      "sha256": "b3e907194580b8194af0ec655d28a332d3e6a4a038f0d9fc632032d903bacedd",
+      "bytes": 9005
+    },
     "tests/evaluation/test_repository_runtime.py": {
       "sha256": "b65737e4e66bb8c89402c36c8df9ec2ee729186c7e386f41a91ebbb3b98fc6e2",
       "bytes": 14635
+    },
+    "tests/evaluation/test_repository_scope.py": {
+      "sha256": "3e499262f678708559f7b4aa4e888636624ec81410a5c2dd65b96cce1d0c8036",
+      "bytes": 10389
     },
     "tests/evaluation/test_swebench_cooperative.py": {
       "sha256": "bb6a8304e8c1fae278727437a7a324f3b8d792155a61068300a9cf82450718ac",
@@ -1084,8 +1100,8 @@
       "bytes": 11154
     },
     "tests/test_s5d2_ci_contract.py": {
-      "sha256": "54d935d6ec734f1ad6dbabf1a27e08ec08041e30ff9786f3170b6729bf688adc",
-      "bytes": 13026
+      "sha256": "a3907c3c176af3f642b5f48528a5fd631acc89f230e59b9d6ac3ac9994227694",
+      "bytes": 13177
     },
     "tests/test_sdist_review_evidence.py": {
       "sha256": "d591c719985215d5f3f8bbfe2020eaf9f8c445a4d6c27e3fe4a498b342295a15",
@@ -1130,6 +1146,10 @@
     "tests/tools/test_typescript_symbols.py": {
       "sha256": "7184245799748b8f54e599044db68a43cd8f83fdc3952d01bd0efdef1c265b45",
       "bytes": 12455
+    },
+    "tests/tools/test_workspace_ancestor_types.py": {
+      "sha256": "f3086fa20c56dd7c30937f22aa57f986ab0602b25348b9f00d84ba58a22838d7",
+      "bytes": 6264
     },
     "tests/tools/test_workspace_boundary.py": {
       "sha256": "27932efcd6f236f70e672c75f7dd1a77e88e86c8a28f91ed66c5b3067642c1f6",

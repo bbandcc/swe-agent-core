@@ -9,9 +9,10 @@ from collections.abc import Callable
 from langchain_core.messages import BaseMessage
 
 from agent.architect.runtime import ArchitectRuntime, durable_architect_runtime
-from agent.common.entities import ImplementationPlan, PlanStatus
 from agent.developer.runtime import DeveloperRuntime, durable_developer_runtime
 from agent.evaluation.repository_candidate import CandidatePolicy
+from agent.evaluation.repository_scope import inject_repository_scope
+from agent.evaluation.repository_plan import validate_repository_plan
 from agent.evaluation.repository_context import (
     ContextBudgetError, load_structure, project_research_context, research_tools,
 )
@@ -20,8 +21,7 @@ from agent.runtime.calls import capture_model_exception
 from agent.runtime.config import ModelRetryPolicy
 from agent.tools.read_contract import clip_utf8
 from agent.workspace import (
-    WorkspaceAccessPolicy, WorkspacePathResolver, canonical_workspace_relative_path,
-    has_single_regular_file_link, workspace_root_scope,
+    WorkspaceAccessPolicy, workspace_root_scope,
 )
 
 MAX_VALUES_BYTES = 8192
@@ -41,39 +41,8 @@ class RepositoryRuntimes:
 
 def repository_plan_allowed(plan, workspace_root: Path, policy: CandidatePolicy,
                             access_policy: WorkspaceAccessPolicy | None = None) -> bool:
-    """Validate model plan paths without using gold-derived answer locations."""
-    if (type(plan) is not ImplementationPlan or plan.status is not PlanStatus.READY
-            or not 1 <= len(plan.tasks) <= 32):
-        return False
-    access = access_policy or WorkspaceAccessPolicy(hidden_paths=policy.protected_paths)
-    immutable = WorkspaceAccessPolicy(hidden_paths=policy.immutable_paths)
-    resolver = WorkspacePathResolver(workspace_root)
-    seen = set()
-    try:
-        for task in plan.tasks:
-            path = canonical_workspace_relative_path(task.file_path, allow_root=False)
-            if (path is None or any(ord(c) < 32 or ord(c) == 127 for c in path)
-                    or path in seen or not access.check_write(path).allowed
-                    or WorkspaceAccessPolicy(hidden_paths=policy.protected_paths).is_protected(path)
-                    or immutable.is_protected(path)
-                    or not any(p == "." or path == p or path.startswith(p + "/") for p in policy.editable_prefixes)
-                    or not 1 <= len(task.atomic_tasks) <= 32
-                    or not all(step.atomic_task.strip() for step in task.atomic_tasks)):
-                return False
-            resolved = resolver.resolve_file(path, must_exist=False, allow_absolute=False)
-            if not resolved.ok:
-                return False
-            if resolved.path.exists():
-                if not has_single_regular_file_link(resolved.path) or resolved.path.stat().st_size > policy.max_changed_bytes:
-                    return False
-                data = resolved.path.read_bytes()
-                if len(data) > policy.max_changed_bytes or b"\0" in data:
-                    return False
-                data.decode("utf-8")
-            seen.add(path)
-    except (OSError, UnicodeError, ValueError):
-        return False
-    return True
+    """Compatibility boolean view of the public safe-diagnostic validator."""
+    return validate_repository_plan(plan, workspace_root, policy, access_policy).allowed
 
 
 def _excerpt(value: str, limit: int, kind: str) -> str:
@@ -148,15 +117,18 @@ def build_repository_runtimes(settings, workspace_root: Path, *, model_factory,
     def guarded(call, *, validate_plan=False):
         def invoke(values):
             try:
-                projected = _view(values)
+                projected = _view(inject_repository_scope(values,policy,access))
             except (ContextBudgetError, TypeError, ValueError, UnicodeError):
                 return capture_model_exception(BudgetErrorCode.MODEL_REQUEST_REJECTED)
             with workspace_root_scope(workspace_root, access_policy=access):
                 response = call(projected)
-            if validate_plan and response.value is not None and not repository_plan_allowed(
-                    response.value, workspace_root, policy, access):
-                return replace(response, value=None, error="Repository plan exceeds the independent trusted scope.",
-                               error_code=BudgetErrorCode.MODEL_OUTPUT_INVALID)
+            if validate_plan and response.value is not None:
+                validation = validate_repository_plan(response.value, workspace_root, policy, access)
+                if not validation.allowed:
+                    index = validation.task_index if validation.task_index is not None else 'none'
+                    return replace(response, value=None,
+                        error=f'Repository plan rejected: reason={validation.reason_code}; task_index={index}.',
+                        error_code=BudgetErrorCode.MODEL_OUTPUT_INVALID)
             return response
         return invoke
     architect = replace(architect, **{name: guarded(getattr(architect, name), validate_plan=name == "extract_implementation_plan")

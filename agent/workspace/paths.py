@@ -133,7 +133,7 @@ class WorkspacePathResolver:
             )
 
         current = root
-        for part in relative.parts:
+        for index, part in enumerate(relative.parts):
             current = current / part
             if _is_link_or_junction(current):
                 return self._error(
@@ -141,6 +141,24 @@ class WorkspacePathResolver:
                     WorkspacePathErrorCode.PATH_INVALID,
                     "Symbolic links and junctions are not valid workspace paths.",
                 )
+            if index < len(relative.parts) - 1:
+                try:
+                    metadata = current.lstat()
+                except FileNotFoundError:
+                    # A proposed CREATE may include new parent directories.
+                    continue
+                except OSError:
+                    return self._error(
+                        requested_path,
+                        WorkspacePathErrorCode.PATH_INVALID,
+                        "A workspace parent could not be inspected safely.",
+                    )
+                if not stat.S_ISDIR(metadata.st_mode):
+                    return self._error(
+                        requested_path,
+                        WorkspacePathErrorCode.EXPECTED_DIRECTORY,
+                        "An existing workspace parent is not a directory.",
+                    )
 
         candidate = root.joinpath(relative)
         try:

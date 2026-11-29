@@ -1,5 +1,13 @@
 # 支持范围与验证状态
 
+## 当前有效状态（2026-11-29）
+
+原20题评测已使用Requests与Flask4045各一次，均FAILED、0/2解决；12实际请求、峰值保守0.048372元（非账单），原账本剩18槽，已用两题不能重跑。Flask4请求/4563输入1087输出/0.017822元，原始model_output_invalid来自独立scope拒绝；未保留被拒plan，唯一原因未知，不归因workspace前缀。两题均无native baseline/post。
+
+固定01bdbb1／公开c3e3962的双平台CI46154705626与146资源独立wheel核验成功，只覆盖该source，不证明后续plan/scope/paths切片。默认Flask Mock8SDK、多文件2文件3atomic/10SDK均为零模型作者控制，真实默认仍8请求。20镜像/只读预检不等于20环境准入。
+
+Pytest9359缓存候选三控制与7拒绝、6容器精确清理已完成，模型请求0；研究提升进行中，提升入口尚未实证，更未完成core graph/SQLite。Windows继续不安装，原安全恢复未完成。当前报告见[继续状态](../research/expansion-20261113/CONTINUATION_20261127.md)、[真实Flask原件](../research/expansion-20261113/REAL_FLASK_20261128.json)、[恢复覆盖矩阵](../research/expansion-20261113/NATIVE_RECOVERY_COVERAGE_20261129.md)；下方历史结果不覆盖本节。
+
 ## 已实现
 
 - 具体Requests与Flask4045原生候选运行器、真实JUnit桥和原图SQLite接线；独立所有者锁及中断后精确清理。Flask完整Mock控制用8次本地SDK响应完成同文件两步编辑，baseline失败→post通过；真实父进程中断仍保留STARTED/无结果、不重放。仅属分别审定的协作式研究profile，Mock闭环不算模型成绩，见[原生边界](NATIVE_RESEARCH.md)。
@@ -14,7 +22,7 @@
 
 ## 已有证据
 
-2026-11-28扩展进度：冻结20个镜像与只读预检均已完成，仍须逐题验收原生环境及执行入口。
+2026-11-28早期扩展快照（历史）：冻结20个镜像与只读预检均已完成，仍须逐题验收原生环境及执行入口。
 原20题中真实Requests一次失败，8请求峰值保守0.030550元、源未改且清理成功；剩余19槽不含本题重试。
 旧模型结果与本批不混分母；Windows安装与隔离矩阵继续后置。当前具体版本的CI与费用以其独立报告为准。
 

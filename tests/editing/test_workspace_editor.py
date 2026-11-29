@@ -489,7 +489,7 @@ class WorkspaceEditorTests(unittest.TestCase):
             self.assertEqual(result.error_code, EditErrorCode.FILE_EXISTS)
             self.assertEqual(target.read_bytes(), original.encode("utf-8"))
 
-    def test_returns_structured_error_when_create_cannot_write(self) -> None:
+    def test_rejects_create_when_an_existing_parent_is_a_file(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "occupied").write_text("not a directory", encoding="utf-8")
@@ -504,7 +504,7 @@ class WorkspaceEditorTests(unittest.TestCase):
             )
 
             self.assertEqual(result.status, EditStatus.REJECTED)
-            self.assertEqual(result.error_code, EditErrorCode.WRITE_FAILED)
+            self.assertEqual(result.error_code, EditErrorCode.PATH_INVALID)
             self.assertFalse((root / "occupied/new.py").exists())
 
     def test_rejects_non_utf8_file_without_writing(self) -> None:
