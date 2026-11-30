@@ -28,6 +28,14 @@ MAX_VALUES_BYTES = 8192
 HISTORY_BYTES = 4096
 FILE_VIEW_BYTES = 2048
 TREE_VIEW_BYTES = 1024
+_INPUT_REFUSALS = {
+    "Original task exceeds the context budget.": "ORIGINAL_TASK_LIMIT",
+    "Task and explicit omission metadata exceed the budget.": "TASK_METADATA_LIMIT",
+    "Combined runtime inputs exceed the model-view budget.": "COMBINED_INPUT_LIMIT",
+    "Model timeout must be finite and positive.": "INVALID_TIMEOUT",
+    "Expected text model view.": "INVALID_VIEW_TYPE",
+    "Invalid context budget.": "INVALID_CONTEXT_BUDGET",
+}
 
 
 @dataclass(frozen=True)
@@ -60,9 +68,11 @@ def _view(values: dict) -> dict:
     timeout = projected.get("_model_request_timeout_seconds", 45.0)
     if (type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0):
         raise ContextBudgetError("Model timeout must be finite and positive.")
-    for key in ("implementation_research_scratchpad", "atomic_implementation_research", "research_findings", "research"):
-        if key in projected:
-            projected[key] = project_research_context(projected[key], max_bytes=HISTORY_BYTES)
+    histories = {key: projected[key] for key in (
+        "implementation_research_scratchpad", "atomic_implementation_research", "research_findings", "research"
+    ) if key in projected}
+    for key in histories:
+        projected[key] = []
     for key, limit, kind in (("file_content", FILE_VIEW_BYTES, "FILE"),
                              ("codebase_structure", TREE_VIEW_BYTES, "TREE")):
         if key in projected:
@@ -75,9 +85,17 @@ def _view(values: dict) -> dict:
         if hasattr(value, "model_dump"):
             return value.model_dump()
         raise TypeError("Unsupported model-view value.")
-    size = len(json.dumps(projected, default=encode, ensure_ascii=False,
-                          separators=(",", ":"), allow_nan=False).encode())
-    if size > MAX_VALUES_BYTES:
+    def encoded_size():
+        return len(json.dumps(projected, default=encode, ensure_ascii=False,
+                              separators=(",", ":"), allow_nan=False).encode())
+    for key, messages in histories.items():
+        # Empty lists already occupy two bytes. Share the same total allowance
+        # with task/scope/source inputs; do not independently spend 4096 per view.
+        remaining = MAX_VALUES_BYTES - encoded_size() + 2
+        if remaining <= 0:
+            raise ContextBudgetError("Combined runtime inputs exceed the model-view budget.")
+        projected[key] = project_research_context(messages, max_bytes=min(HISTORY_BYTES, remaining))
+    if encoded_size() > MAX_VALUES_BYTES:
         raise ContextBudgetError("Combined runtime inputs exceed the model-view budget.")
     return projected
 
@@ -118,8 +136,10 @@ def build_repository_runtimes(settings, workspace_root: Path, *, model_factory,
         def invoke(values):
             try:
                 projected = _view(inject_repository_scope(values,policy,access))
-            except (ContextBudgetError, TypeError, ValueError, UnicodeError):
-                return capture_model_exception(BudgetErrorCode.MODEL_REQUEST_REJECTED)
+            except (ContextBudgetError, TypeError, ValueError, UnicodeError) as error:
+                reason = _INPUT_REFUSALS.get(str(error), "INVALID_MODEL_VIEW")
+                return replace(capture_model_exception(BudgetErrorCode.MODEL_REQUEST_REJECTED),
+                               error=f"Repository model input rejected: reason={reason}.")
             with workspace_root_scope(workspace_root, access_policy=access):
                 response = call(projected)
             if validate_plan and response.value is not None:

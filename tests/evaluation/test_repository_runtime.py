@@ -10,6 +10,48 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 
 class RepositoryRuntimeTests(unittest.TestCase):
+    def test_input_refusal_keeps_safe_reason_and_never_calls_provider(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime, sent, cap = self.sdk_runtime(directory)
+            secret = 'private-original-task-' * 2000
+            result = runtime.architect.plan_next_step({
+                'implementation_research_scratchpad':[HumanMessage(content=secret)],
+                'codebase_structure':'repository'})
+            self.assertEqual(result.error_code.value, 'model_request_rejected')
+            self.assertEqual(result.error, 'Repository model input rejected: reason=ORIGINAL_TASK_LIMIT.')
+            self.assertEqual(result.usage.cost_source, 'not_dispatched')
+            self.assertEqual(sent, []);self.assertEqual(cap.summary()['requests'],0)
+            self.assertNotIn('private-original-task-',repr(result))
+
+    def test_developer_shares_combined_budget_without_losing_task_or_mutating_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime, sent, cap = self.sdk_runtime(directory)
+            task = '保留原始任务' * 100
+            messages = []
+            for i in range(10):
+                content = 'LATEST-CONFIRMED-FILE ' * 15 if i == 9 else 'older evidence ' * 50
+                messages.extend([AIMessage(content='', tool_calls=[{'name':'get_raw_file_content',
+                    'args':{'file_path':'a.py'},'id':str(i),'type':'tool_call'}]),
+                    ToolMessage(content=content, tool_call_id=str(i))])
+            original = [m.model_dump() for m in messages]
+            values = {'development_task':task, 'file_content':'# source\n' * 700,
+                'target_file':'a.py', 'codebase_structure':'tree\n' * 300,
+                'additional_context':'preserved constraint ' * 65,
+                'atomic_implementation_research':messages}
+            result = runtime.developer.research_atomic_task(values)
+            self.assertIsNone(result.error_code, result)
+            self.assertEqual(len(sent), 1)
+            body = sent[0]
+            self.assertLessEqual(len(json.dumps(body,ensure_ascii=False,separators=(',',':')).encode()),16384)
+            content = '\n'.join(m['content'] for m in body['messages'])
+            self.assertIn(task, content)
+            self.assertIn(values['additional_context'], content)
+            self.assertIn('LATEST-CONFIRMED-FILE', content)
+            self.assertIn('[CONTEXT OMITTED]', content)
+            self.assertEqual(content.count('[UNTRUSTED TOOL CALL]'),content.count('[UNTRUSTED EVIDENCE]'))
+            self.assertEqual([m.model_dump() for m in messages], original)
+            self.assertEqual(cap.summary()['requests'],1)
+
     def sdk_runtime(self, root, reply="local research", usage=None, policy=None):
         from langchain_deepseek import ChatDeepSeek
         from pydantic import SecretStr

@@ -113,3 +113,8 @@ research/expansion-20261113/CI_PYTEST_EXECUTION_20261130.json -text whitespace=b
 research/expansion-20261113/RELEASE_PYTEST_EXECUTION_20261130.json -text whitespace=blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol
 research/expansion-20261113/REAL_PYTEST_RAW_RESULT_20261130.json -text whitespace=blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol
 research/sphinx7975_profile/** -text whitespace=blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol
+
+# Fixed Sphinx8435 research and refusal-source evidence
+research/sphinx8435_profile/** -text whitespace=blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol
+research/expansion-20261113/CI_PILOT_REFUSAL_20261130.json -text whitespace=blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol
+research/expansion-20261113/RELEASE_PILOT_REFUSAL_20261130.json -text whitespace=blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol
