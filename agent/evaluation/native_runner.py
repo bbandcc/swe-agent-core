@@ -11,6 +11,7 @@ import uuid
 from agent.evaluation.native_observer import native_observer_spec, observe_native_result
 from agent.evaluation import native_observer as observer_module
 from agent.evaluation import native_log as log_module, native_sympy_log as sympy_log_module
+from agent.evaluation import repository_observer as repository_observer_module
 from agent.evaluation.native_receipts import bind_native_receipts
 from agent.evaluation.native_result import NativeAttemptIdentity
 from agent.evaluation.native_task_spec import NativeTaskSpec
@@ -81,7 +82,8 @@ class NativeRequestsRunner:
         self._package={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in resource.glob('*.py')}
         self._control_code={str(p):hashlib.sha256(p.read_bytes()).hexdigest()
             for p in (Path(__file__).resolve(),Path(observer_module.__file__).resolve(),
-                      Path(log_module.__file__).resolve(),Path(sympy_log_module.__file__).resolve())}
+                      Path(log_module.__file__).resolve(),Path(sympy_log_module.__file__).resolve(),
+                      Path(repository_observer_module.__file__).resolve())}
         self._materials=json.loads(json.dumps(lease['author']['materials']))
         self.wheels=tuple(self.wheels)
         self._wheel_identity=tuple((digest(p),hashlib.sha256(d).hexdigest()) for p,d in self.wheels)

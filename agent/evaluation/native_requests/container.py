@@ -1,6 +1,7 @@
 """Fixed candidate container observation; cooperative evidence, no admission."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import queue
 import re
@@ -9,6 +10,8 @@ import threading
 import time
 import uuid
 from agent.evaluation.native_log import parse_native_log
+from agent.evaluation.repository_observer import capture_tree
+from agent.workspace import has_single_regular_file_link
 from .constants import IMAGE, SOURCE, command
 from .network import BOOTSTRAP, status_ok, routes_ok
 from .tls import inspect_volume, invoke, IMAGE_LABELS, LABEL
@@ -45,11 +48,45 @@ def tree_digest(root):
         for p in sorted(root.rglob('*')) if p.is_file()],separators=(',',':')).encode())
 
 
+def _claim_case(directory,tls,name):
+    """Own fresh case evidence before RPCs; a partial STARTED is never replayed."""
+    directory=Path(directory).absolute()
+    if (any(p.is_symlink() or p.is_junction() for p in (directory,*directory.parents))
+            or not directory.is_dir()):raise ValueError('ordinary_case_directory_required')
+    directory=directory.resolve(strict=True)
+    outputs=('execution.started','result.json','stdout.log','stderr.log','inspection.json','guest-result.json',
+             'parent-facts.json','parent-status.log','parent-cmdline.log','parent-route4.log','parent-route6.log')
+    if any((directory/n).exists() or (directory/n).is_symlink() or (directory/n).is_junction() for n in outputs):
+        raise ValueError('case_already_started_no_replay')
+    inputs=directory/'inputs'
+    capture_tree(inputs)  # Bounded ordinary files; never follow a link outside inputs.
+    if any((inputs/n).exists() for n in ('bootstrap.py','shim.py')):
+        raise ValueError('legacy_case_already_started_no_replay')
+    owner=tls.get('owner')
+    if (type(owner) is not str or not re.fullmatch('[a-f0-9]{32}',owner)
+            or tls.get('volume')!='swe-fixed-tls-'+owner or tls.get('image')!=IMAGE):
+        raise ValueError('fixed_case_owner_required')
+    marker=directory/'execution.started'
+    with marker.open('x',encoding='utf-8') as stream:
+        info=os.fstat(stream.fileno());published=marker.stat(follow_symlinks=False)
+        if (not has_single_regular_file_link(marker)
+                or (info.st_dev,info.st_ino)!=(published.st_dev,published.st_ino)):
+            raise ValueError('case_marker_identity_changed')
+        json.dump({'state':'STARTED','owner':owner,'volume':tls['volume'],'image':IMAGE,
+            'directory':str(directory),'container_name':name},stream)
+        stream.flush();os.fsync(stream.fileno())
+    return directory
+
+
 def observe(directory, spec, tls):
     if type(tls) is not dict:
         raise ValueError("Live fixed TLS lease required")
-    inputs = directory/'inputs'; token = uuid.uuid4().hex
+    if tls.get('creation_unknown') or tls.get('creation_in_flight') or tls.get('cleanup_complete'):
+        raise ValueError('fixed_tls_lease_not_live')
+    token = uuid.uuid4().hex
     name = 'swe-gated-requests-'+uuid.uuid4().hex
+    directory=_claim_case(directory,tls,name)
+    inputs = directory/'inputs'
     def docker(*args, timeout=15, cleanup=False):
         return invoke(tls, *args, limit=timeout, cleanup=cleanup) if tls is not None else command(*args, timeout=timeout)
     bootstrap = BOOTSTRAP.replace('/trusted/probe.py','/trusted/shim.py')

@@ -55,3 +55,13 @@ research/expansion-20261113/RELEASE_PLAN_SCOPE_SOURCE_20261129.json -text whites
 research/xarray4094-compat/BINARY_MATERIAL_GATE.md -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
 research/expansion-20261113/CI_CANONICAL_SOURCE_20261129.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
 research/expansion-20261113/RELEASE_CANONICAL_SOURCE_20261129.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/CI_NONTLS_OWNER_A_20261129.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/RELEASE_NONTLS_OWNER_A_20261129.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/NONTLS_OWNER_A_VALIDATION_20261129.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/NONTLS_OWNER_A_DEFAULT_MOCK_20261129.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/NONTLS_OWNER_A_MULTIFILE_MOCK_20261129.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/NONTLS_OWNER_A_CRASH_20261129.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/NONTLS_OWNER_A_TLS_REGRESSION_20261129.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/xarray4094-compat/AUTHOR_CALIBRATION_20261129.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/xarray4094-compat/validated_source/IDENTITY.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/xarray4094-compat/validated_source/*.py -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol

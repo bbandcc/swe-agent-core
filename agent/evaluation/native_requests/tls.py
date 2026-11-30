@@ -144,8 +144,15 @@ def container_is_expected(value, lease, inputs, role):
 
 
 def invoke(lease, *args, limit=15, cleanup=False):
-    deadline = lease['cleanup_deadline'] if cleanup else lease['deadline']
     creating = args[0] == 'create' or args[:2] == ('volume', 'create')
+    if creating and cleanup:raise ValueError('cleanup_cannot_create')
+    if cleanup and not (args[0] in ('inspect','rm') or args[:2] in
+                       (('container','ls'),('volume','ls'),('volume','inspect'),('volume','rm'))):
+        raise ValueError('cleanup_operation_required')
+    if not cleanup and (lease.get('creation_unknown') or lease.get('creation_in_flight')
+                        or lease.get('cleanup_complete')):
+        raise ValueError('fixed_tls_lease_not_live')
+    deadline = lease['cleanup_deadline'] if cleanup else lease['deadline']
     if creating:
         lease['creation_in_flight'] = True
         Path(lease['file']).write_text(json.dumps(lease, indent=2), encoding='utf-8')
