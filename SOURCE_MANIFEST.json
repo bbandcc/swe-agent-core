@@ -1,6 +1,6 @@
 {
   "kind": "PUBLIC_CODE_SNAPSHOT",
-  "source_commit": "1e14ced4484964c07ef6bc764797a25ef897ec39",
+  "source_commit": "f34bc97fc6261d0fe794d9bdd8d4ab74517a1d5b",
   "public_parent": "90ff97c041191c34084efd49489067ae0a4510bb",
   "source_files": {
     ".env.example": {
@@ -12,8 +12,8 @@
       "bytes": 633
     },
     ".gitattributes": {
-      "sha256": "b8bfc15c4dad6c187e36bdc2d9bd672e4041d8507652cf19ee5c4316338722f5",
-      "bytes": 12920
+      "sha256": "881a153ec1dc3bfe00a07f3d4ab91cd3ecd652107ce331be86883951b1d0cd66",
+      "bytes": 14065
     },
     ".github/workflows/ci.yml": {
       "sha256": "12cb56f37eddd8f99da3d4d2967c67dd845f99e14fd3bb3cd7dd3a2996e2dcf9",
@@ -392,8 +392,8 @@
       "bytes": 11035
     },
     "agent/evaluation/pilot_spend.py": {
-      "sha256": "2d740217eb51e08638c768e6127e46df6cb614ca56afe1397d83946e7c9b6d37",
-      "bytes": 11856
+      "sha256": "2a5abbae3552ace677d513e799238d79fadb31539fe506e7a1ee823b018739b1",
+      "bytes": 13353
     },
     "agent/evaluation/pilot_tasks.py": {
       "sha256": "2a8971d8f9f92680005c5e0ed2dd0a60ec493febef27e38d898b3b8b13432247",
@@ -692,8 +692,8 @@
       "bytes": 2818
     },
     "docs/STATUS.md": {
-      "sha256": "e44590e18f48e7846a5dfc74e2083271fedfa3cfbf0dec788108ffa1abadc062",
-      "bytes": 9755
+      "sha256": "73c6d17daa65b3e65d240c9f0051da26a53d2dc70d55765eaeca152f8910739e",
+      "bytes": 7338
     },
     "docs/SWEBENCH.md": {
       "sha256": "344fb556b4130c478d7bab9a300f0a874e2f5137dd65f405765dec73015d4544",
@@ -1004,8 +1004,8 @@
       "bytes": 7471
     },
     "tests/evaluation/test_pilot_spend.py": {
-      "sha256": "dbaee2a51c14dc3e2e5560904d71713284a10e66fffb272a3938c39003e736fd",
-      "bytes": 21441
+      "sha256": "8097e90da1cb4b370c03c3a3a782e420c25fd9131173bf3679fa79f80ef16c93",
+      "bytes": 25266
     },
     "tests/evaluation/test_pilot_tasks.py": {
       "sha256": "dcc5700590437a630c1fa317099eedad2d5f706e9a85b41950eadb0741b1ca74",

@@ -1,24 +1,14 @@
 # 支持范围与验证状态
 
-> 后续数据源码0631fef／公开dfaee82自身CI46370051496双平台成功，pytest995项选择与159资源发行按各自证据通过。Pytest材料和结果数据校验可用，执行／runner／图准入仍关闭；Seaborn仅作者校准，累计8项研究环境，真实仍2/20失败／18未用。详见[当前证据](../research/expansion-20261113/CONTINUATION_20261130.md)。Windows guest仍不安装。
+## 当前有效状态（2026-11-30）
 
-> 2026-11-30：e490372共享容器与TLS防重放已提交，四类新源码零费用Docker控制及151资源发行通过，自身双平台CI已通过。Pytest材料包开发中、未开放执行；20题真实仍2失败／18未用，不安装Windows。见[当前证据](../research/expansion-20261113/CONTINUATION_20261130.md)。下方按原时点保留。
+Pytest9359原生候选、持久容器／期限、具体runner、原图／SQLite与中断独立清理已完成。准确源码1e14ced／公开b36a2c8自身CI46380757502成功：pytest各1004项，Ubuntu963通过／41跳过、Windows983通过／21跳过；161资源独立非editable发行通过。当前源码Pytest6SDK默认、8SDK多文件和Requests6／Flask8真实Docker回归均通过，均为Mock控制，不是模型成绩。
 
-> 2026-11-29最新交付：共享owner阶段A自身双平台956项与150资源发行、四类零费用回归已通过；Xarray新配方完整889项作者三控制通过。真实仍2/20均失败、原账本18槽未用；TLS底层防重放修复与Pytest持久容器／原图接线继续，Windows不安装。准确证据与下一步见[当前状态](../research/expansion-20261113/CONTINUATION_20261129.md)；下方原时点快照不覆盖本节。
+原4元20题各一次批次为3题已用、0/3解决、19请求，保守估算0.098730元／非账单、17槽未用，无财务UNKNOWN／持有费用。三题均不重跑；Pytest第三题完成baseline后Developer请求派发前拒绝，未完成post。源码／策略不同，不能当完整holdout。
 
-## 当前有效状态（2026-11-29）
+20镜像／预检、9作者校准、3具体候选／原图。Sphinx7975完整8项作者三控制通过，不等于模型或候选准入。其余11环境校准、剩17题真实评测和更广故障矩阵尚未完成。Windows guest安装后置，旧六入口拒绝，普通Windows CI不替代隔离恢复。
 
-原4元／20题各一次账本仍仅Requests与Flask4045已运行2/20，均FAILED、已运行样本0/2解决；共12真实请求、峰值保守0.048372元（非账单），RELEASED、无财务UNKNOWN／持有费用、剩18槽，已用两题不重跑。两题均未运行native baseline/post；Flask被拒plan未保存，唯一原因未知，不归因workspace前缀。
-
-core7898445／公开5b05da2的CI46212901584：Ubuntu两套947项选择均919通过／28跳过；Windows947项为937通过／2个新fixture失败／8跳过，pytest未运行，原始报告保留。该source的148资源wheel独立安装及新scope的8SDK Flask原图SQLite Mock已过。仅test setUp规范8.3临时路径的夹具修复已提交6c22f23／公开43831ae，关联39通过／3跳过；其自身CI46242583907已双平台成功：Windows两套各939通过／8跳过、Ubuntu两套各919通过／28跳过，compile通过；该source的148资源发行包与独立安装核验通过，后续NoTLS提取另验。
-
-Pytest9359提升后入口pc-598969c36f24已实证三候选＋7拒绝通过，6容器清理；本机8项数据测试通过，公开材料缺失时4通过／1个合同class明确skip。独立只读审查258ca1c20094在已声明研究合同内无可确认P0/P1；core adapter、caller-held OS锁、独立hard-exit恢复、合并deadline、原图／SQLite仍未接。
-
-SymPy18835新独立研究profile s18835-cf557e8a2c99已AUTHOR_CALIBRATED：完整43项依次42 PASS＋1已知ERROR／43 PASS／42 PASS＋同一ERROR，退出1／0／1，额外test_ibin均PASS，清理完整。20项新增数据／driver与旧core共56通过；生产non_binary_case_status拒绝不变，候选／原图／模型仍未开放，作者gold不算模型成绩。
-
-Xarray Pandas1.4.4首轮下载超时保留；用户随后提供实物，SHA、ZIP／WHEEL／METADATA及1509文件RECORD均已验真。独立binary研究门、guest ABI／889项新配方实测待完成，不放宽纯wheel core。20镜像／只读预检不等于20环境准入；Windows继续不安装，原安全恢复未完成。
-
-当前材料：[继续状态](../research/expansion-20261113/CONTINUATION_20261127.md)、[Pytest提升结果](../research/expansion-20261113/pytest9359_candidate/RESULT.json)、[SymPy研究校准](../research/sympy18835_profile/ERROR_BASELINE_CALIBRATION.json)、[恢复矩阵](../research/expansion-20261113/NATIVE_RECOVERY_COVERAGE_20261129.md)。以下历史证据不覆盖本节。
+准确证据及后续见[当前工作记录](../research/expansion-20261113/CONTINUATION_20261130.md)。下方能力与历史材料按各自边界解释；上述准确源码验收不覆盖未来实现。
 
 ## 已实现
 

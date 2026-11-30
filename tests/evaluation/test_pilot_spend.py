@@ -7,10 +7,12 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 import httpx
 
 from agent.evaluation.pilot_spend import CappedDeepSeekTransport
+from agent.runtime.calls import ModelRequestRejected
 
 
 def payload():
@@ -24,6 +26,60 @@ def reply():
 
 
 class PilotSpendTests(unittest.TestCase):
+    def test_malformed_json_and_foreign_target_record_only_safe_categories(self):
+        for url, body, expected in (
+            ('https://api.deepseek.com/chat/completions', b'{"never-record-secret":', 'MALFORMED_INPUT'),
+            ('https://never-record-secret.invalid/chat/completions', b'{}', 'HTTP_TARGET'),
+        ):
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as directory:
+                sent = []; ledger = Path(directory) / 'ledger'
+                cap = CappedDeepSeekTransport(httpx.MockTransport(lambda request: sent.append(request)), ledger)
+                with httpx.Client(transport=cap) as client:
+                    with self.assertRaises(ModelRequestRejected):client.post(url, content=body)
+                recorded = ledger.read_text(encoding='utf-8')
+                self.assertEqual(json.loads(recorded.splitlines()[-1])['reason_code'], expected)
+                self.assertNotIn('never-record-secret', recorded)
+                self.assertEqual(sent, [])
+
+    def test_refusal_audit_failure_blocks_transport_without_sending(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sent = []; cap = CappedDeepSeekTransport(
+                httpx.MockTransport(lambda request: sent.append(request)), Path(directory) / 'ledger')
+            with httpx.Client(transport=cap) as client:
+                with patch('agent.evaluation.pilot_spend.os.fsync', side_effect=OSError('private disk text')):
+                    with self.assertRaisesRegex(ModelRequestRejected, '^PILOT_REJECTION_AUDIT_UNAVAILABLE$'):
+                        client.post('https://api.deepseek.com/chat/completions', json={'invalid': True})
+                with self.assertRaises(httpx.TransportError):
+                    client.post('https://api.deepseek.com/chat/completions', json=payload())
+            self.assertTrue(cap.summary()['blocked']); self.assertEqual(cap.summary()['requests'], 0)
+            self.assertEqual(sent, [])
+
+    def test_local_refusal_preserves_safe_reason_without_dispatch_or_reservation(self):
+        secret = 'never-record-private-input'
+        cases = (
+            ({**payload(), 'messages': [{'role': 'user', 'content': secret * 800}]}, 'INPUT_BOUND'),
+            ({**payload(), 'messages': []}, 'MESSAGE_COUNT'),
+            ({**payload(), 'messages': [{'role': 'user', 'content': {'secret': secret}}]}, 'MESSAGE_SCHEMA'),
+            ({**payload(), secret: secret}, 'PAYLOAD_SCHEMA'),
+        )
+        for body, reason in cases:
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as directory:
+                sent = []
+                ledger = Path(directory) / 'ledger'
+                cap = CappedDeepSeekTransport(httpx.MockTransport(lambda request: sent.append(request)), ledger)
+                with httpx.Client(transport=cap) as client:
+                    with self.assertRaises(ModelRequestRejected) as caught:
+                        client.post('https://api.deepseek.com/chat/completions', json=body)
+                self.assertEqual(caught.exception.error_code.value, 'model_request_rejected')
+                self.assertEqual(str(caught.exception), 'PILOT_REQUEST_REJECTED:' + reason)
+                rows = [json.loads(line) for line in ledger.read_text(encoding='utf-8').splitlines()]
+                self.assertEqual(rows[-1], {'event': 'REJECTED_NOT_DISPATCHED', 'reason_code': reason})
+                self.assertNotIn(secret, ledger.read_text(encoding='utf-8'))
+                self.assertEqual(sent, [])
+                self.assertEqual(cap.summary()['requests'], 0)
+                self.assertEqual(cap.summary()['reserved_microcny'], 0)
+                self.assertFalse(cap.summary()['unknown'])
+
     def test_reviewed_flash_wire_ids_are_preserved_and_use_the_same_peak_cap(self):
         for wire_model in ('deepseek-flash','deepseek-v4-flash'):
             with self.subTest(model=wire_model),tempfile.TemporaryDirectory() as directory:

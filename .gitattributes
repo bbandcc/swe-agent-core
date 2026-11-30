@@ -103,3 +103,13 @@ research/expansion-20261113/PYTEST_C3_RUNNER_CONTROL_20261130.json -text whitesp
 # Pytest C4 original evidence bytes
 research/expansion-20261113/PYTEST_C4_GRAPH_CONTROL_20261130.json -text whitespace=blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol
 research/expansion-20261113/PYTEST_C4_GRAPH_CRASH_20261130.json -text whitespace=blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol
+
+# New Pytest execution and Sphinx fixed research evidence
+research/expansion-20261113/PYTEST_EXECUTION_DEFAULT_MOCK_20261130.json -text whitespace=blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol
+research/expansion-20261113/PYTEST_EXECUTION_MULTIFILE_MOCK_20261130.json -text whitespace=blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol
+research/expansion-20261113/PYTEST_EXECUTION_REQUESTS_REGRESSION_20261130.json -text whitespace=blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol
+research/expansion-20261113/PYTEST_EXECUTION_FLASK_REGRESSION_20261130.json -text whitespace=blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol
+research/expansion-20261113/CI_PYTEST_EXECUTION_20261130.json -text whitespace=blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol
+research/expansion-20261113/RELEASE_PYTEST_EXECUTION_20261130.json -text whitespace=blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol
+research/expansion-20261113/REAL_PYTEST_RAW_RESULT_20261130.json -text whitespace=blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol
+research/sphinx7975_profile/** -text whitespace=blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol

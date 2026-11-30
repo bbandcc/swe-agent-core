@@ -24,6 +24,16 @@ MAX_RESPONSE_BYTES = 128 * 1024
 # callable at the same Flash rates. Preserve the requested ID; never rewrite it.
 # https://api-docs.deepseek.com/zh-cn/quick_start/pricing/
 FLASH_WIRE_IDS = frozenset({"deepseek-flash", "deepseek-v4-flash"})
+# Only code-owned literals may enter diagnostics; never exception/provider text.
+_REFUSAL_REASONS = {
+    "oversized": "RAW_SIZE", "fields": "PAYLOAD_SCHEMA", "policy": "MODEL_POLICY",
+    "temperature": "TEMPERATURE", "parallel": "PARALLEL_POLICY",
+    "messages": "MESSAGE_COUNT", "message": "MESSAGE_SCHEMA",
+    "tools": "TOOL_SCHEMA", "tool": "TOOL_SCHEMA", "function": "TOOL_SCHEMA",
+    "duplicate tools": "TOOL_NAMES", "choice": "TOOL_CHOICE",
+    "format": "RESPONSE_FORMAT", "input bound": "INPUT_BOUND",
+    "duplicate": "DUPLICATE_JSON_KEY", "nonfinite": "NONFINITE_JSON",
+}
 
 
 def _reject(code: str) -> None:
@@ -61,7 +71,8 @@ def _admit(request: httpx.Request) -> tuple[httpx.Request, str]:
     url = request.url
     if (request.method != "POST" or url.scheme != "https" or url.host != "api.deepseek.com"
             or url.port not in (None, 443) or url.raw_path != b"/chat/completions" or url.userinfo):
-        raise ModelRequestRejected(BudgetErrorCode.MODEL_REQUEST_REJECTED, "PILOT_REQUEST_REJECTED") from None
+        raise ModelRequestRejected(BudgetErrorCode.MODEL_REQUEST_REJECTED,
+                                   "PILOT_REQUEST_REJECTED:HTTP_TARGET") from None
     try:
         raw = request.content
         if len(raw) > 64 * 1024:
@@ -123,8 +134,11 @@ def _admit(request: httpx.Request) -> tuple[httpx.Request, str]:
         # fixed tool instructions and format headers <4096 bytes. No raw calls.
         if len(canonical) > 16384 or 2 * len(canonical) + 256 * (len(messages) + 1) + 4096 > INPUT_TOKENS:
             raise ValueError("input bound")
-    except (ValueError, TypeError, KeyError, UnicodeError, RecursionError, httpx.RequestNotRead):
-        raise ModelRequestRejected(BudgetErrorCode.MODEL_REQUEST_REJECTED, "PILOT_REQUEST_REJECTED") from None
+    except (ValueError, TypeError, KeyError, UnicodeError, RecursionError, httpx.RequestNotRead) as error:
+        reason = (_REFUSAL_REASONS.get(str(error), "MALFORMED_INPUT")
+                  if type(error) is ValueError else "MALFORMED_INPUT")
+        raise ModelRequestRejected(BudgetErrorCode.MODEL_REQUEST_REJECTED,
+                                   "PILOT_REQUEST_REJECTED:" + reason) from None
     headers = [(key, value) for key, value in request.headers.raw if key.lower() != b"content-length"]
     normalized = httpx.Request(request.method, request.url, content=canonical,
                                headers=headers, extensions=request.extensions)
@@ -173,7 +187,19 @@ class CappedDeepSeekTransport(httpx.BaseTransport):
                 raise ModelRequestRejected(
                     BudgetErrorCode.MODEL_REQUEST_LIMIT_EXCEEDED, "PILOT_SPEND_LIMIT"
                 ) from None
-            request, digest = _admit(request)
+            try:
+                request, digest = _admit(request)
+            except ModelRequestRejected as error:
+                reason = str(error).removeprefix("PILOT_REQUEST_REJECTED:")
+                if reason not in {*_REFUSAL_REASONS.values(), "HTTP_TARGET", "MALFORMED_INPUT"}:
+                    reason = "MALFORMED_INPUT"
+                try:
+                    self._record("REJECTED_NOT_DISPATCHED", reason_code=reason)
+                except OSError:
+                    self._blocked = True
+                    raise ModelRequestRejected(BudgetErrorCode.MODEL_REQUEST_REJECTED,
+                                               "PILOT_REJECTION_AUDIT_UNAVAILABLE") from None
+                raise
             self._requests += 1
             try:
                 self._record("RESERVED", ordinal=self._requests, digest=digest,
