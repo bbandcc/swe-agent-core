@@ -34,10 +34,12 @@ def fixed_policy():
 def host_identity(*,execution_deadline=None):
     """Actual agent-relative files work in a checkout and an installed wheel."""
     package=Path(__file__).resolve().parent;agent_root=package.parents[1]
-    names=('__init__.py','profile.py','runtime.py','guest.py','view.py','export.py','candidate.py','result.py')
+    names=('__init__.py','profile.py','runtime.py','guest.py','view.py','export.py','candidate.py','result.py','container.py')
     shared=('__init__.py','repository_candidate.py','repository_observer.py','repository_container.py',
         'native_task_spec.py','benchmark_manifest.py','native_log.py','native_sympy_log.py',
         'native_nontls_profile.py','native_nontls_lease.py','native_nontls_container.py')
+    shared+=('native_pytest_runner.py','native_runner.py','native_graph.py','native_observer.py',
+        'native_result.py','native_receipts.py')
     paths=[package/n for n in names]+[package.parent/n for n in shared]
     paths += [agent_root/'__init__.py']+[agent_root/'workspace'/n for n in ('__init__.py','paths.py','policy.py')]
     result={}

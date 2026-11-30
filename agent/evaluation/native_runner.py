@@ -200,11 +200,13 @@ class NativeRequestsRunner:
 class NativeAdmission:
     def __init__(self,runner):
         from agent.evaluation.native_flask_runner import NativeFlaskRunner
-        if type(runner) not in (NativeRequestsRunner, NativeFlaskRunner):
+        from agent.evaluation.native_pytest_runner import NativePytestRunner
+        if type(runner) not in (NativeRequestsRunner, NativeFlaskRunner, NativePytestRunner):
             raise ValueError('Concrete reviewed native runner required')
         self.runner=runner
 
     def permits(self,spec,runner,workspace_root):
         from agent.evaluation.native_flask_runner import NativeFlaskRunner
-        return (runner is self.runner and type(runner) in (NativeRequestsRunner, NativeFlaskRunner)
+        from agent.evaluation.native_pytest_runner import NativePytestRunner
+        return (runner is self.runner and type(runner) in (NativeRequestsRunner, NativeFlaskRunner, NativePytestRunner)
                 and runner.permits(spec,workspace_root))

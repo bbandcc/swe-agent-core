@@ -44,16 +44,20 @@ def expected_container(value,inputs,owner,local_id,*,pins):
 def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
     """No replay: a durable intent precedes create; GO never renews the deadline."""
     canonical_pins(pins)
-    if pins is PYTEST9359:raise ValueError('nontls_candidate_adapter_unavailable')
-    ownership=importlib.import_module('agent.evaluation.native_flask.ownership')
+    if pins is PYTEST9359 and execution_deadline is None:
+        raise ValueError('pytest_execution_deadline_required')
+    ownership=importlib.import_module('agent.evaluation.native_flask.ownership' if pins is FLASK4045
+        else 'agent.evaluation.native_nontls_lease')
+    owner_kwargs={} if pins is FLASK4045 else {'pins':PYTEST9359}
+    package='agent.evaluation.native_flask' if pins is FLASK4045 else 'agent.evaluation.native_pytest'
     IMAGE,LABEL,PYTHON=pins.image,pins.label,pins.python
     entered=time.monotonic()
     if (type(timeout_seconds) not in (int,float) or not math.isfinite(timeout_seconds)
-            or not 0<timeout_seconds<=pins.case_limit_seconds):raise ValueError('bounded_flask_case_timeout_required')
+            or not 0<timeout_seconds<=pins.case_limit_seconds):raise ValueError(f'bounded_{pins.key}_case_timeout_required')
     if (lease.get('_pins') is not pins or not lease.get('_active') or lease.get('closed') or lease.get('creation_unknown')
             or lease.get('creation_in_flight')
             or lease.get('_deadlines')!=(lease.get('deadline'),lease.get('cleanup_deadline'))):
-        raise ValueError('live_unspent_flask_owner_required')
+        raise ValueError(f'live_unspent_{pins.key}_owner_required')
     if execution_deadline is not None and (type(execution_deadline) not in (int,float)
             or not math.isfinite(execution_deadline)):
         raise ValueError('finite_execution_deadline_required')
@@ -67,33 +71,35 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
     process=None;readers=[];output=[bytearray(),bytearray()];failed=threading.Event();directory=None;owns_case=False
     def remaining(limit):
         left=deadline-time.monotonic()
-        if left<=0:raise ValueError('flask_case_deadline')
+        if left<=0:raise ValueError(f'{pins.key}_case_deadline')
         return min(left,limit)
     def docker(*args,limit=10):
         value=ownership.command(*args,timeout=remaining(limit))
         if value.returncode or len(value.stdout)>262144 or len(value.stderr)>65536:
-            raise ValueError('flask_docker_rpc_failed')
+            raise ValueError(f'{pins.key}_docker_rpc_failed')
         remaining(10)
         return value.stdout
     try:
         remaining(10)
-        material=importlib.import_module('agent.evaluation.native_flask.candidate')
-        PreparedFlaskCandidate=material.PreparedFlaskCandidate
-        validate_candidate_inputs=material.validate_candidate_inputs
-        if type(prepared) is not PreparedFlaskCandidate:raise ValueError('public_prepared_flask_candidate_required')
+        material=importlib.import_module(package+'.candidate')
+        prepared_type=material.PreparedFlaskCandidate if pins is FLASK4045 else material.PreparedPytestCandidate
+        def validate_candidate_inputs(value):
+            if pins is FLASK4045:material.validate_candidate_inputs(value)
+            else:material.validate_candidate_inputs(value,execution_deadline=deadline)
+        if type(prepared) is not prepared_type:raise ValueError(f'public_prepared_{pins.key}_candidate_required')
         validate_candidate_inputs(prepared);remaining(10)
-        directory=ownership.ordinary(prepared.directory)
+        directory=ownership.ordinary(prepared.directory,**owner_kwargs)
         if (directory/'consume.started').exists() or (directory/'observation.json').exists():
             # Its original lease, not this new caller, owns any prior RPC outcome.
             lease.update(creation_unknown=True,closed=True,cleanup_complete=False)
-            ownership.save_lease(lease)
-            raise ValueError('flask_case_already_started_unknown_no_replay')
+            ownership.save_lease(lease,**owner_kwargs)
+            raise ValueError(f'{pins.key}_case_already_started_unknown_no_replay')
         # The exclusive marker is never removed, even if no create response arrives.
         with (directory/'consume.started').open('x',encoding='utf-8') as marker:
             json.dump({'owner':lease['owner'],'lease_directory':lease['directory']},marker)
             marker.flush();os.fsync(marker.fileno())
         owns_case=True
-        case=ownership.ordinary(lease['directory'])/('case-'+uuid.uuid4().hex[:12]);case.mkdir()
+        case=ownership.ordinary(lease['directory'],**owner_kwargs)/('case-'+uuid.uuid4().hex[:12]);case.mkdir()
         inputs=case/'inputs';shutil.copytree(prepared.inputs,inputs,symlinks=False)
         if tree_fingerprint(inputs)!=tree_fingerprint(prepared.inputs):raise ValueError('copied_materials_changed')
         validate_candidate_inputs(prepared);remaining(10)
@@ -110,7 +116,7 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
         frozen=tree_fingerprint(inputs)
         result.update(inputs_sha256=frozen,candidate_sha256=prepared.candidate_sha256,
             environment_sha256=prepared.environment_sha256)
-        remaining(10);ownership.begin_container(lease,name,inputs,local['Id'])
+        remaining(10);ownership.begin_container(lease,name,inputs,local['Id'],**owner_kwargs)
         response=docker('create','--interactive','--pull','never','--name',name,'--label',LABEL+'='+lease['owner'],
             '--network','none','--read-only','--user','65534:65534','--cap-drop','ALL',
             '--security-opt','no-new-privileges','--pids-limit','64','--memory','512m',
@@ -118,10 +124,10 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
             '--tmpfs','/tmp:rw,nosuid,nodev,noexec,size=256m','--mount',
             f'type=bind,source={inputs},target=/trusted,readonly',
             '--entrypoint',PYTHON,IMAGE,'-I','-S','-B','/trusted/shim.py').strip()
-        if not re.fullmatch(b'[a-f0-9]{64}',response):raise ValueError('flask_creation_identity_unknown')
+        if not re.fullmatch(b'[a-f0-9]{64}',response):raise ValueError(f'{pins.key}_creation_identity_unknown')
         cid=response.decode();inspected=docker('inspect',cid);value=json.loads(inspected)[0]
-        if value.get('Id')!=cid:raise ValueError('flask_creation_identity_unknown')
-        ownership.confirm_container(lease,name,value)
+        if value.get('Id')!=cid:raise ValueError(f'{pins.key}_creation_identity_unknown')
+        ownership.confirm_container(lease,name,value,**owner_kwargs)
         (directory/'inspection.json').write_bytes(inspected)
         if not expected_container(value,inputs,lease['owner'],local['Id'],pins=pins):raise ValueError('parent_isolation_changed')
         remaining(10)
@@ -141,7 +147,7 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
             thread=threading.Thread(target=drain,args=(stream,output[index],index==0),daemon=True)
             thread.start();readers.append(thread)
         if ready.get(timeout=remaining(12))!=('READY:'+token+'\n').encode():raise ValueError('wrong_parent_ready')
-        validate_status=importlib.import_module('agent.evaluation.native_flask.runtime').validate_status
+        validate_status=importlib.import_module(package+'.runtime').validate_status
         facts={}
         for key,path in (('status','/proc/1/status'),('cmdline','/proc/1/cmdline')):
             data=docker('exec',cid,'/bin/cat',path,limit=4)
@@ -159,6 +165,8 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
         if failed.is_set() or any(t.is_alive() for t in readers) or process.returncode:raise ValueError('consumer_process_failed')
         guest=json.loads(bytes(output[0]).split(b'\n',1)[1])
         (directory/'guest-result.json').write_text(json.dumps(guest),encoding='utf-8')
+        if pins is PYTEST9359:
+            importlib.import_module(package+'.result').validate_guest(prepared,guest,execution_deadline=deadline)
         if (guest.get('phase')!='completed' or guest.get('candidate_import_verified') is not True
                 or guest.get('cleanup_children') is not True or guest.get('source_unchanged') is not True
                 or guest.get('candidate_sha256')!=prepared.candidate_sha256
@@ -177,7 +185,8 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
                 process.kill();process.wait(timeout=max(.001,min(3,cleanup_end-time.monotonic())))
             except (OSError,subprocess.SubprocessError):result['attach_cleanup_error']=True
         try:
-            cleanup=ownership.cleanup_flask(lease,deadline=cleanup_end)
+            cleanup_fn=ownership.cleanup_flask if pins is FLASK4045 else ownership.cleanup
+            cleanup=cleanup_fn(lease,deadline=cleanup_end,**owner_kwargs)
             result.update(cleanup_complete=cleanup['cleanup_complete'],cleanup_issues=cleanup['issues'],
                 creation_unknown=lease['creation_unknown'])
         except Exception as error:result.update(cleanup_complete=False,cleanup_error=type(error).__name__)
@@ -186,7 +195,7 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
         if any(t.is_alive() for t in readers):result['cleanup_complete']=False
         if not result['cleanup_complete']:
             result['status']='ERROR';lease.update(closed=True,cleanup_complete=False)
-            try:ownership.save_lease(lease)
+            try:ownership.save_lease(lease,**owner_kwargs)
             except Exception as error:result['journal_error']=type(error).__name__
         if directory is not None and owns_case:
             try:

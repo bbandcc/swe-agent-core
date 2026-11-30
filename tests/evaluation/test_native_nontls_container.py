@@ -147,7 +147,7 @@ class SharedContainerTests(unittest.TestCase):
         def forbidden(*args,**kwargs):seen.append(args);raise ForbiddenRPC()
         with patch('subprocess.run',side_effect=forbidden),patch('subprocess.Popen',side_effect=forbidden),\
                 patch.object(shared.importlib,'import_module',side_effect=forbidden):
-            for pins,message in ((PYTEST9359,'nontls_candidate_adapter_unavailable'),
+            for pins,message in ((PYTEST9359,'pytest_execution_deadline_required'),
                     (replace(FLASK4045),'canonical_nontls_profile_required'),(None,'canonical_nontls_profile_required')):
                 with self.subTest(pins=pins),self.assertRaisesRegex(ValueError,message):
                     shared.observe(object(),{},pins=pins)

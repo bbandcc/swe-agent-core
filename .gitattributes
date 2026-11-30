@@ -85,3 +85,21 @@ research/seaborn3010_profile/WRONG_CLEANUP.json -text whitespace=blank-at-eol,bl
 research/seaborn3010_profile/validated_source/IDENTITY.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
 research/seaborn3010_profile/validated_source/*.py -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
 research/expansion-20261113/PYTEST_RESULT_DATA_REPLAY_20261130.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/PUBLIC_TEST_COUNT_CORRECTION_20261130.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/sphinx7975_metadata/FIRST_CONTROLLER_FAILURE.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/sphinx7975_metadata/CLEANUP_OBSERVATION.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/sphinx7975_metadata/PREPARATION.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/sphinx7975_metadata/RECONCILED_METADATA.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/sphinx7975_metadata/original_source/*.py -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/CI_PYTEST_DATA_SOURCE_20261130.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/RELEASE_PYTEST_DATA_SOURCE_20261130.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/PYTEST_C2_CANDIDATE_CONTROLS_20261130.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/PYTEST_C2_PARENT_CRASH_20261130.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/PYTEST_C2_COMMIT_BINDING_20261130.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/FLASK_AFTER_PYTEST_C2_20261130.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/PYTEST_C3_FIRST_ENV_FAILURE_20261130.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/PYTEST_C3_RUNNER_CONTROL_20261130.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+
+# Pytest C4 original evidence bytes
+research/expansion-20261113/PYTEST_C4_GRAPH_CONTROL_20261130.json -text whitespace=blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol
+research/expansion-20261113/PYTEST_C4_GRAPH_CRASH_20261130.json -text whitespace=blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol
