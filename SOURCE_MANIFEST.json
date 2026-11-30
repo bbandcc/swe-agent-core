@@ -1,6 +1,6 @@
 {
   "kind": "PUBLIC_CODE_SNAPSHOT",
-  "source_commit": "e490372f9e13008b7e5ffa4f24cb207cd3ebc155",
+  "source_commit": "0631fefffb9d952f66b4a410006a4a7b36ded98c",
   "public_parent": "90ff97c041191c34084efd49489067ae0a4510bb",
   "source_files": {
     ".env.example": {
@@ -12,8 +12,8 @@
       "bytes": 633
     },
     ".gitattributes": {
-      "sha256": "1b508b2b1bc8497c07b2ddfaa00660c9c1f1258529039b9ca6fad975e191e908",
-      "bytes": 8104
+      "sha256": "c36ecf2ac55d9593ab7e22c6e958be71ce8607e62159a41c09dee6c5ad28423f",
+      "bytes": 10762
     },
     ".github/workflows/ci.yml": {
       "sha256": "12cb56f37eddd8f99da3d4d2967c67dd845f99e14fd3bb3cd7dd3a2996e2dcf9",
@@ -290,6 +290,38 @@
     "agent/evaluation/native_observer.py": {
       "sha256": "2614ddc7edd165e14554ea08f19201a16d2a627b1f768c563e0cd78703cf615d",
       "bytes": 6977
+    },
+    "agent/evaluation/native_pytest/__init__.py": {
+      "sha256": "4ce4d3a960cc6f8a2360ddb9afd118e6384973620fef524f6f62db63df7566ba",
+      "bytes": 657
+    },
+    "agent/evaluation/native_pytest/candidate.py": {
+      "sha256": "618802ac831b748384001e82fe4b1adc20223aaae3e1f79778255d085937725e",
+      "bytes": 9140
+    },
+    "agent/evaluation/native_pytest/export.py": {
+      "sha256": "aec15ec8a56d8f9d233dcf3ec475b705dca7ad6d546f94fa54966ef75c7b6d35",
+      "bytes": 3839
+    },
+    "agent/evaluation/native_pytest/guest.py": {
+      "sha256": "48f8b0ea04c5648f0ed315c36e40afb3201ccbb08b1639c50d4dbf0e036ec9c3",
+      "bytes": 4949
+    },
+    "agent/evaluation/native_pytest/profile.py": {
+      "sha256": "acd1f33fde83731b807f091627af7517b2120024e21a72d332a405247ee212df",
+      "bytes": 4038
+    },
+    "agent/evaluation/native_pytest/result.py": {
+      "sha256": "2b8d591f875bed48834620c1cf663e931c31f11d3e5b1a6f0002354ffe5073c7",
+      "bytes": 3854
+    },
+    "agent/evaluation/native_pytest/runtime.py": {
+      "sha256": "914d36e32efd50014be25d98dc897268e17c75e2b0cd641a9b148f6056d26b8f",
+      "bytes": 3795
+    },
+    "agent/evaluation/native_pytest/view.py": {
+      "sha256": "13519c03b8463228068d037208cd6defd8444cbed68c9270bcbd5350aa47d1db",
+      "bytes": 3906
     },
     "agent/evaluation/native_receipts.py": {
       "sha256": "8bbb53eee904fc81bfd44e78c5b16ca35f18e440f44c22a2f8e6b9aaf5685684",
@@ -652,8 +684,8 @@
       "bytes": 2818
     },
     "docs/STATUS.md": {
-      "sha256": "fc6cefd0b69f6b272dbb5fd3394b88e8f0e91bdb9a4bca6958662a58e4475672",
-      "bytes": 8983
+      "sha256": "335c5134708d66c5be423c98824971071125f5ff5e56daf8e339225e1224560e",
+      "bytes": 9341
     },
     "docs/SWEBENCH.md": {
       "sha256": "344fb556b4130c478d7bab9a300f0a874e2f5137dd65f405765dec73015d4544",
@@ -882,6 +914,22 @@
     "tests/evaluation/test_native_observer.py": {
       "sha256": "0fbef7e77fd340fe5b84f5680339407c1cfb9c4d43f4f84df4d5c6a536d533d9",
       "bytes": 4775
+    },
+    "tests/evaluation/test_native_pytest_candidate.py": {
+      "sha256": "ae501930f0d3817ef9f801a9a6e6713ff14b8e8c1df309f9efd8cc44ea958e32",
+      "bytes": 11979
+    },
+    "tests/evaluation/test_native_pytest_export.py": {
+      "sha256": "943add2eca97e4f454c97ec9bb721ecc1ffec0b17758d3eb945cde7b395551a0",
+      "bytes": 3734
+    },
+    "tests/evaluation/test_native_pytest_result.py": {
+      "sha256": "82ebbd7bdc3b3c8195fa4923151117b7a0993c30e5be8f78c917ca99451f63dd",
+      "bytes": 4037
+    },
+    "tests/evaluation/test_native_pytest_view.py": {
+      "sha256": "995e805257e79076ec12a03bd07c9bf3b8811ef8b742a5ad65b6d194141bf706",
+      "bytes": 3227
     },
     "tests/evaluation/test_native_receipts.py": {
       "sha256": "c5bf275f3e51617c7773c2dd3d78e91f7a355b3d09223e121cb73f0d257166af",
@@ -1124,8 +1172,8 @@
       "bytes": 11154
     },
     "tests/test_s5d2_ci_contract.py": {
-      "sha256": "49ec41cfd489a8caa10dcd292f216765ce19bffe2ff7a03104d722ee86d771b8",
-      "bytes": 13331
+      "sha256": "e71e4858388fa632cbd30f088703f48080450609c5e257000633fcbb9862a249",
+      "bytes": 13532
     },
     "tests/test_sdist_review_evidence.py": {
       "sha256": "d591c719985215d5f3f8bbfe2020eaf9f8c445a4d6c27e3fe4a498b342295a15",
