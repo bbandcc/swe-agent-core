@@ -118,3 +118,33 @@ research/sphinx7975_profile/** -text whitespace=blank-at-eof,blank-at-eol,space-
 research/sphinx8435_profile/** -text whitespace=blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol
 research/expansion-20261113/CI_PILOT_REFUSAL_20261130.json -text whitespace=blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol
 research/expansion-20261113/RELEASE_PILOT_REFUSAL_20261130.json -text whitespace=blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol
+
+# Exact shared-input source runtime evidence
+research/expansion-20261113/CI_SHARED_INPUT_20261130.json -text whitespace=blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol
+research/expansion-20261113/RELEASE_SHARED_INPUT_20261130.json -text whitespace=blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol
+research/expansion-20261113/SHARED_INPUT_DEFAULT_MOCK_20261130.json -text whitespace=blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol
+research/expansion-20261113/SHARED_INPUT_MULTIFILE_MOCK_20261130.json -text whitespace=blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol
+research/expansion-20261113/SHARED_INPUT_REQUESTS_REGRESSION_20261130.json -text whitespace=blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol
+research/expansion-20261113/SHARED_INPUT_FLASK_REGRESSION_20261130.json -text whitespace=blank-at-eof,blank-at-eol,space-before-tab,cr-at-eol
+
+research/expansion-20261113/seaborn3010_core_history/crash_first_source.py -text
+
+research/expansion-20261113/seaborn3010_core_history/crash_second_source.py -text
+
+research/expansion-20261113/SEABORN_C2_CANDIDATE_CONTROLS_20261130.json -text
+
+research/expansion-20261113/SEABORN_C2_CRASH_FIRST_FAILURE_20261130.json -text
+
+research/expansion-20261113/SEABORN_C2_CRASH_SECOND_FAILURE_20261130.json -text
+
+research/expansion-20261113/SEABORN_C2_PARENT_CRASH_20261130.json -text
+
+research/expansion-20261113/SEABORN_C2_CRASH_SECOND_CHILD_20261130.json -text
+
+research/expansion-20261113/SEABORN_C3_RUNNER_CONTROL_20261130.json -text
+
+research/expansion-20261113/SEABORN_C4_DEFAULT_MOCK_20261130.json -text
+
+research/expansion-20261113/SEABORN_C4_MULTIFILE_MOCK_20261130.json -text
+
+research/expansion-20261113/SEABORN_C4_GRAPH_CRASH_20261130.json -text

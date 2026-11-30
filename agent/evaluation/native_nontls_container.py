@@ -13,7 +13,7 @@ import time
 import uuid
 
 from agent.evaluation.repository_observer import tree_fingerprint
-from agent.evaluation.native_nontls_profile import FLASK4045, PYTEST9359, canonical_pins
+from agent.evaluation.native_nontls_profile import FLASK4045, PYTEST9359, SEABORN3010, canonical_pins
 
 LIMIT=12*1024*1024
 
@@ -44,12 +44,12 @@ def expected_container(value,inputs,owner,local_id,*,pins):
 def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
     """No replay: a durable intent precedes create; GO never renews the deadline."""
     canonical_pins(pins)
-    if pins is PYTEST9359 and execution_deadline is None:
-        raise ValueError('pytest_execution_deadline_required')
+    if pins is not FLASK4045 and execution_deadline is None:
+        raise ValueError(f'{pins.key}_execution_deadline_required')
     ownership=importlib.import_module('agent.evaluation.native_flask.ownership' if pins is FLASK4045
         else 'agent.evaluation.native_nontls_lease')
-    owner_kwargs={} if pins is FLASK4045 else {'pins':PYTEST9359}
-    package='agent.evaluation.native_flask' if pins is FLASK4045 else 'agent.evaluation.native_pytest'
+    owner_kwargs={} if pins is FLASK4045 else {'pins':pins}
+    package='agent.evaluation.native_flask' if pins is FLASK4045 else ('agent.evaluation.native_pytest' if pins is PYTEST9359 else 'agent.evaluation.native_seaborn')
     IMAGE,LABEL,PYTHON=pins.image,pins.label,pins.python
     entered=time.monotonic()
     if (type(timeout_seconds) not in (int,float) or not math.isfinite(timeout_seconds)
@@ -82,7 +82,8 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
     try:
         remaining(10)
         material=importlib.import_module(package+'.candidate')
-        prepared_type=material.PreparedFlaskCandidate if pins is FLASK4045 else material.PreparedPytestCandidate
+        prepared_type=material.PreparedFlaskCandidate if pins is FLASK4045 else (material.PreparedPytestCandidate
+            if pins is PYTEST9359 else material.PreparedSeabornCandidate)
         def validate_candidate_inputs(value):
             if pins is FLASK4045:material.validate_candidate_inputs(value)
             else:material.validate_candidate_inputs(value,execution_deadline=deadline)
@@ -165,7 +166,7 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
         if failed.is_set() or any(t.is_alive() for t in readers) or process.returncode:raise ValueError('consumer_process_failed')
         guest=json.loads(bytes(output[0]).split(b'\n',1)[1])
         (directory/'guest-result.json').write_text(json.dumps(guest),encoding='utf-8')
-        if pins is PYTEST9359:
+        if pins is not FLASK4045:
             importlib.import_module(package+'.result').validate_guest(prepared,guest,execution_deadline=deadline)
         if (guest.get('phase')!='completed' or guest.get('candidate_import_verified') is not True
                 or guest.get('cleanup_children') is not True or guest.get('source_unchanged') is not True

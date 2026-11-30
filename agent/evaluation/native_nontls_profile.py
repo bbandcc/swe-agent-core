@@ -1,4 +1,4 @@
-"""Two frozen NoTLS identities; these data are not execution admission."""
+"""Three frozen NoTLS identities; these data are not execution admission."""
 from dataclasses import dataclass
 
 
@@ -28,8 +28,15 @@ PYTEST9359 = _NoTlsPins(
     '/opt/miniconda3/envs/testbed/bin/python', ('-I', '-S', '-B', '/trusted/guest.py'), 300,
 )
 
+SEABORN3010 = _NoTlsPins(
+    'seaborn', 'mwaskom__seaborn-3010',
+    'swebench/sweb.eval.x86_64.mwaskom_1776_seaborn-3010@sha256:9f0f58e6cdffc87de2276e55d2f878155d52bfe403d7621d52f3d39c12b3deda',
+    'swe.seaborn-candidate.owner', 'swe-seaborn-candidate-',
+    '/opt/miniconda3/envs/testbed/bin/python', ('-I', '-S', '-B', '/trusted/guest.py'), 300,
+)
+
 
 def canonical_pins(pins: object) -> _NoTlsPins:
-    if pins is not FLASK4045 and pins is not PYTEST9359:
+    if pins is not FLASK4045 and pins is not PYTEST9359 and pins is not SEABORN3010:
         raise ValueError('canonical_nontls_profile_required')
     return pins
