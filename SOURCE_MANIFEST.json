@@ -1,6 +1,6 @@
 {
   "kind": "PUBLIC_CODE_SNAPSHOT",
-  "source_commit": "913e4cd8d647ad69e01e6ee44572bc6ed934c60d",
+  "source_commit": "9eb176941dfd752cda28a178c4de94502d0dfa57",
   "public_parent": "90ff97c041191c34084efd49489067ae0a4510bb",
   "source_files": {
     ".env.example": {
@@ -12,8 +12,8 @@
       "bytes": 633
     },
     ".gitattributes": {
-      "sha256": "5378ef54330186eed8fc15b86440911933b04d5b36a7b17973cb225fa3a5940f",
-      "bytes": 18523
+      "sha256": "720d588d8b43820e5571ca496d3aeb443c464855a938bfa7a632703ff2094f9c",
+      "bytes": 22450
     },
     ".github/workflows/ci.yml": {
       "sha256": "12cb56f37eddd8f99da3d4d2967c67dd845f99e14fd3bb3cd7dd3a2996e2dcf9",
@@ -272,8 +272,8 @@
       "bytes": 3023
     },
     "agent/evaluation/native_log.py": {
-      "sha256": "02827e2fb82f4793415391878a1431cc475df69b72d9d48652509fe38912bf6e",
-      "bytes": 7497
+      "sha256": "28e48e0ba2fd099d402e837f2b477f69c8f25f8a8320f070deba107c6c31367d",
+      "bytes": 8883
     },
     "agent/evaluation/native_nontls_container.py": {
       "sha256": "08833ba1908303f7e1e555dd22bd61d9968d8256ef8132b3314da33028c02561",
@@ -732,12 +732,12 @@
       "bytes": 3807
     },
     "docs/NATIVE_RESEARCH.md": {
-      "sha256": "eb7ea72d47e18ba51ce79758d944ef93de9b02a1d0b3afc2de128f82e1318ed5",
-      "bytes": 3306
+      "sha256": "3cf79f6826cf16c0fdaa0d348e43341cf452be5be078f794eecae9a226346d29",
+      "bytes": 3377
     },
     "docs/STATUS.md": {
-      "sha256": "545621295df616a87e4fcfd3779806fd76541c7ac944e408cec7b42af9cf1e6a",
-      "bytes": 9080
+      "sha256": "303a0961c3fa59cd829f2c6ef855f9bc982541a8c9f302813c396f6d1ff4ea18",
+      "bytes": 9195
     },
     "docs/SWEBENCH.md": {
       "sha256": "344fb556b4130c478d7bab9a300f0a874e2f5137dd65f405765dec73015d4544",
@@ -952,8 +952,8 @@
       "bytes": 5409
     },
     "tests/evaluation/test_native_log.py": {
-      "sha256": "c9afc5a06c12242cd96008aa8c54df564c305f2bec7324b0e98ca1abe1b4b89a",
-      "bytes": 8977
+      "sha256": "1c3c3b6e2b16b7de0e00d8f98a347d367e7d3e704e1d13b4607a4bb7029bb1d9",
+      "bytes": 13999
     },
     "tests/evaluation/test_native_nontls_container.py": {
       "sha256": "09e30b2c0481f8a71024a0afb2900e753f4fa6dac503dd6317c1717d6d6b6823",

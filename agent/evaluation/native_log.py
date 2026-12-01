@@ -1,6 +1,7 @@
 """Bounded strict research parsing, separate from official SWE-bench grading.
 
 Format references: SWE-bench b8d53321, harness/log_parsers/python.py.
+pytest 7.4.0 d9bf9dbe, src/_pytest/terminal.py: XFAIL/XPASS reason separators.
 This module neither executes code nor establishes output authenticity.
 """
 from dataclasses import dataclass
@@ -119,6 +120,27 @@ def parse_native_log(parser_id: str, log: str, required_ids: tuple[str, ...]) ->
         match = re.fullmatch(r'(' + STATUSES + r')\s+(.+)', line)
         if match:
             status, identity = match.groups()
+            if status in ('XFAIL', 'XPASS'):
+                separator = ' - ' if status == 'XFAIL' else ' '
+                matches = [(identity, None)] if identity in required else []
+                # Every boundary is a candidate, including those inside params;
+                # only complete known IDs can select it. Do not scan the roster
+                # for every unrelated summary line.
+                boundary = identity.find(separator)
+                while 0 <= boundary <= 4096:
+                    node = identity[:boundary]
+                    if node in required:
+                        matches.append((node, identity[boundary + len(separator):]))
+                    boundary = identity.find(separator, boundary + 1)
+                if status == 'XFAIL' and identity.endswith(' -') and identity[:-2] in required:
+                    matches.append((identity[:-2], ''))
+                if len(matches) > 1:
+                    issues.add('ambiguous_case'); continue
+                if matches:
+                    identity, reason = matches[0]
+                    if reason is not None and (not 1 <= len(reason) <= 4096
+                            or not reason.strip() or any(not c.isprintable() for c in reason)):
+                        issues.add('invalid_summary_reason'); continue
             if status in ('FAILED', 'ERROR'):
                 # Diagnostics begin outside parameter brackets. In particular,
                 # PASSED parameter IDs containing ' - ' must stay intact.

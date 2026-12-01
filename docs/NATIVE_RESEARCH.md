@@ -1,6 +1,6 @@
 # 原生候选研究边界
 
-2026-12-01当前范围：Requests3362、Flask4045、Pytest9359、Seaborn3010四个具体类型已分别接通原图/SQLite；每个均受自己的固定材料、argv、owner和候选合同限制。c1f3795自身五类Mock/CI/发行见[准确源码封存](../research/expansion-20261113/EVIDENCE_SEABORN_EXECUTION_20261201.md)。后续输入窗口修复仅有本地验收，需自身CI/发行。下方“两执行器”段落为初始版本记录，不能据此推断任意任务准入。
+2026-12-01当前范围：Requests3362、Flask4045、Pytest9359、Seaborn3010四个具体类型已分别接通原图/SQLite；每个均受自己的固定材料、argv、owner和候选合同限制。输入窗口修复准确源码913e4cd／公开dacd0b7自身五类Mock、双平台CI与172资源独立发行已通过，另补真实pre-GO容器死亡控制，见[本次交付](../research/expansion-20261113/INPUT_WINDOW_DELIVERY_20261201.md)。后续研究脚本不借用该CI；下方“两执行器”为初始版本记录，不能推断任意任务准入。
 
 两个具体原生执行器通过`native_graph_factory`复用原Architect→Developer、S1事务、S2有限repair和SQLite。仅支持分别审定的Requests3362历史配方与Flask4045固定双wheel配方；准入只接受两个精确具体类型，不接受任意repo/argv/trusted开关。Windows AppContainer撤销状态保持。
 
