@@ -10,6 +10,40 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 
 class RepositoryRuntimeTests(unittest.TestCase):
+    def test_plan_extraction_keeps_the_same_long_original_task(self):
+        from agent.common.entities import ImplementationPlan
+        from langchain_core.output_parsers import JsonOutputParser
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / 'a.py').write_text('value = 1\n', encoding='utf-8')
+            reply = json.dumps({'tasks': [{'file_path': 'a.py', 'logical_task': 'Fix value',
+                'atomic_tasks': [{'atomic_task': 'Update value'}]}]})
+            runtime, sent, cap = self.sdk_runtime(directory, reply=reply)
+            task = 'line\n' * 700 + 'END-OF-ORIGINAL-TASK'
+            result = runtime.architect.extract_implementation_plan({
+                'research_findings': [HumanMessage(content=task)],
+                'codebase_structure': 'source/module.py\n' * 50,
+                'output_format': JsonOutputParser(pydantic_object=ImplementationPlan).get_format_instructions()})
+            self.assertIsNone(result.error_code, result)
+            self.assertIsNotNone(result.value)
+            self.assertIn(task, '\n'.join(m['content'] or '' for m in sent[0]['messages']))
+            self.assertLessEqual(len(json.dumps(sent[0], ensure_ascii=False,
+                separators=(',', ':')).encode()), 16384)
+            self.assertEqual(cap.summary()['requests'], 1)
+
+    def test_initial_task_uses_remaining_combined_budget_without_truncation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime, sent, cap = self.sdk_runtime(directory,
+                reply={'reasoning': 'Inspect repository', 'hypothesis': 'Check the failing behavior'})
+            task = 'line\n' * 780 + 'END-OF-ORIGINAL-TASK'
+            result = runtime.architect.plan_next_step({
+                'implementation_research_scratchpad': [HumanMessage(content=task)],
+                'codebase_structure': 'repository'})
+            self.assertIsNone(result.error_code, result)
+            self.assertIn(task, '\n'.join(m['content'] or '' for m in sent[0]['messages']))
+            self.assertLessEqual(len(json.dumps(sent[0], ensure_ascii=False,
+                separators=(',', ':')).encode()), 16384)
+            self.assertEqual(cap.summary()['requests'], 1)
+
     def test_input_refusal_keeps_safe_reason_and_never_calls_provider(self):
         with tempfile.TemporaryDirectory() as directory:
             runtime, sent, cap = self.sdk_runtime(directory)
@@ -62,8 +96,13 @@ class RepositoryRuntimeTests(unittest.TestCase):
         sent = []
         def handler(request):
             sent.append(json.loads(request.content))
+            message = {"role": "assistant", "content": reply}
+            if isinstance(reply, dict):
+                message = {"role": "assistant", "content": None, "tool_calls": [{
+                    "id": "local-research", "type": "function", "function": {
+                        "name": "ResearchStep", "arguments": json.dumps(reply)}}]}
             return httpx.Response(200, json={"id": "local", "object": "chat.completion", "created": 1,
-                "model": "deepseek-flash", "choices": [{"index": 0, "message": {"role": "assistant", "content": reply},
+                "model": "deepseek-flash", "choices": [{"index": 0, "message": message,
                 "finish_reason": "stop"}], "usage": usage or {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}})
         ledger_directory = tempfile.TemporaryDirectory()
         self.addCleanup(ledger_directory.cleanup)

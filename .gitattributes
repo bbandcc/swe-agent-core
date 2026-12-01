@@ -148,3 +148,20 @@ research/expansion-20261113/SEABORN_C4_DEFAULT_MOCK_20261130.json -text
 research/expansion-20261113/SEABORN_C4_MULTIFILE_MOCK_20261130.json -text
 
 research/expansion-20261113/SEABORN_C4_GRAPH_CRASH_20261130.json -text
+research/expansion-20261113/CI_SEABORN_EXECUTION_20261201.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/REAL_SEABORN_20261201.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/RELEASE_SEABORN_EXECUTION_20261201.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/SEABORN_EXECUTION_DEFAULT_MOCK_20261201.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/SEABORN_EXECUTION_EVIDENCE_20261201.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/SEABORN_EXECUTION_FLASK_REGRESSION_20261201.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/SEABORN_EXECUTION_MULTIFILE_MOCK_20261201.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/SEABORN_EXECUTION_PYTEST_REGRESSION_20261201.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/SEABORN_EXECUTION_REQUESTS_REGRESSION_20261201.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/SEABORN_RELEASE_PROVENANCE_20261201.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/SEABORN_RELEASE_SMOKE_20261201.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/SEABORN_RELEASE_SNAPSHOT_AUDIT_20261201.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/SEABORN_RELEASE_STAGED_AUDIT_20261201.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/xarray4493_profile/*.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/xarray4493_profile/validated_source/IDENTITY.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/xarray4493_profile/validated_source/*.py -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/expansion-20261113/LONG_TASK_FINAL_GRAPH_20261201.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol

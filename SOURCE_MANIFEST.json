@@ -1,6 +1,6 @@
 {
   "kind": "PUBLIC_CODE_SNAPSHOT",
-  "source_commit": "c1f37953e66c14222ec9e529076827ecfec63cca",
+  "source_commit": "913e4cd8d647ad69e01e6ee44572bc6ed934c60d",
   "public_parent": "90ff97c041191c34084efd49489067ae0a4510bb",
   "source_files": {
     ".env.example": {
@@ -12,8 +12,8 @@
       "bytes": 633
     },
     ".gitattributes": {
-      "sha256": "06582016133afde0134f673a18aabb6ae69ea177f4cac9dd72f949adbc7a5b66",
-      "bytes": 16210
+      "sha256": "5378ef54330186eed8fc15b86440911933b04d5b36a7b17973cb225fa3a5940f",
+      "bytes": 18523
     },
     ".github/workflows/ci.yml": {
       "sha256": "12cb56f37eddd8f99da3d4d2967c67dd845f99e14fd3bb3cd7dd3a2996e2dcf9",
@@ -480,8 +480,8 @@
       "bytes": 9615
     },
     "agent/evaluation/repository_runtime.py": {
-      "sha256": "7eca6c0ed762e551a136106d52bf8320f51ad6d4afabc024ffbc8059917ff54b",
-      "bytes": 8636
+      "sha256": "db35a9aaeb3fb6888a6287bbdbe1a1fe0b07a7414806bd2f539e61ff67575d0d",
+      "bytes": 9532
     },
     "agent/evaluation/repository_scope.py": {
       "sha256": "107375b213696b92bc98dc1de1434d43d3955fd4ed153cf0b0bb724de48e2bc6",
@@ -732,12 +732,12 @@
       "bytes": 3807
     },
     "docs/NATIVE_RESEARCH.md": {
-      "sha256": "81bc0de316f168ca77e21fec5cafbd8892e40b5c86a535a58dfb9abbd03aef0f",
-      "bytes": 2818
+      "sha256": "eb7ea72d47e18ba51ce79758d944ef93de9b02a1d0b3afc2de128f82e1318ed5",
+      "bytes": 3306
     },
     "docs/STATUS.md": {
-      "sha256": "aae9f456f8a8816078fc1bdd38472dee7e89ac17301bb941e65003dba556f93c",
-      "bytes": 8124
+      "sha256": "545621295df616a87e4fcfd3779806fd76541c7ac944e408cec7b42af9cf1e6a",
+      "bytes": 9080
     },
     "docs/SWEBENCH.md": {
       "sha256": "344fb556b4130c478d7bab9a300f0a874e2f5137dd65f405765dec73015d4544",
@@ -1112,8 +1112,8 @@
       "bytes": 9005
     },
     "tests/evaluation/test_repository_runtime.py": {
-      "sha256": "59ef479f011b7f68bca471a2dcaebd7ad004fdb2d82c200a0742e9f2e10a42c1",
-      "bytes": 17335
+      "sha256": "3b4d2432c755376f51499dc9316fc142b2277c615080c72ff0882a26f90c806a",
+      "bytes": 19886
     },
     "tests/evaluation/test_repository_scope.py": {
       "sha256": "3e499262f678708559f7b4aa4e888636624ec81410a5c2dd65b96cce1d0c8036",

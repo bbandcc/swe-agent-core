@@ -11,7 +11,7 @@ from langchain_core.messages import BaseMessage
 from agent.architect.runtime import ArchitectRuntime, durable_architect_runtime
 from agent.developer.runtime import DeveloperRuntime, durable_developer_runtime
 from agent.evaluation.repository_candidate import CandidatePolicy
-from agent.evaluation.repository_scope import inject_repository_scope
+from agent.evaluation.repository_scope import MAX_SCOPE_BYTES, inject_repository_scope
 from agent.evaluation.repository_plan import validate_repository_plan
 from agent.evaluation.repository_context import (
     ContextBudgetError, load_structure, project_research_context, research_tools,
@@ -94,7 +94,20 @@ def _view(values: dict) -> dict:
         remaining = MAX_VALUES_BYTES - encoded_size() + 2
         if remaining <= 0:
             raise ContextBudgetError("Combined runtime inputs exceed the model-view budget.")
-        projected[key] = project_research_context(messages, max_bytes=min(HISTORY_BYTES, remaining))
+        # Keep the original Architect task intact, including JSON-escaped code
+        # blocks. The combined view and final HTTP envelope still bound input.
+        architect_history = key in ("implementation_research_scratchpad", "research_findings")
+        limit = remaining if architect_history else min(HISTORY_BYTES, remaining)
+        try:
+            projected[key] = project_research_context(messages, max_bytes=limit)
+        except ContextBudgetError:
+            if not architect_history or "codebase_structure" not in values:
+                raise
+            # Prefer the intact task over tree detail that tools can retrieve.
+            # Keep the entire bounded scope header and explicit excerpt metadata.
+            projected["codebase_structure"] = _excerpt(values["codebase_structure"], MAX_SCOPE_BYTES, "TREE")
+            remaining = MAX_VALUES_BYTES - encoded_size() + 2
+            projected[key] = project_research_context(messages, max_bytes=remaining)
     if encoded_size() > MAX_VALUES_BYTES:
         raise ContextBudgetError("Combined runtime inputs exceed the model-view budget.")
     return projected
