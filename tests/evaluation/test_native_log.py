@@ -13,6 +13,35 @@ SUMMARY='=========================== short test summary info ===================
 
 
 class NativeLogTests(unittest.TestCase):
+    def test_reason_aliases_preserve_origins_and_conflict_with_pass(self):
+        for parser, raw, canonical in (
+                ('pytest-options', 'case[/temporary/data.txt]', 'case[/data.txt]'),
+                ('pytest-options-v2', 'case[/temporary/data.txt]', 'case[/data.txt]'),
+                ('matplotlib', 'case[MouseButton.LEFT]', 'case[1]'),
+                ('pytest-options', 'case[/' + 'x' * 5000 + '/data.txt]', 'case[/data.txt]')):
+            for status, separator in (('XFAIL', ' - '), ('XPASS', ' ')):
+                with self.subTest(parser=parser, status=status, raw_length=len(raw)):
+                    summary = status + ' ' + raw + separator + 'known issue\n'
+                    result = parse_native_log(parser, summary, (canonical,))
+                    self.assertTrue(result.complete, result)
+                    self.assertFalse(result.strict_passed)
+                    self.assertEqual(result.case_origins, ((canonical, raw),))
+                    result = parse_native_log(parser, 'PASSED ' + raw + '\n' + summary, (canonical,))
+                    self.assertIn('conflicting_case', result.issues)
+                    self.assertFalse(result.strict_passed)
+
+    def test_reason_alias_collisions_remain_rejected(self):
+        log = 'XFAIL case[/first/a.txt] - reason\nXFAIL case[/second/a.txt] - reason\n'
+        result = parse_native_log('pytest-options', log, ('case[/a.txt]',))
+        self.assertIn('aliased_case', result.issues)
+        self.assertFalse(result.complete)
+
+    def test_summary_boundary_budget_cannot_leave_an_earlier_pass_accepted(self):
+        log = 'PASSED required\nXPASS unrelated ' + 'x ' * 4097 + 'reason\n'
+        result = parse_native_log('pytest', log, ('required',))
+        self.assertIn('summary_boundary_limit', result.issues)
+        self.assertFalse(result.strict_passed)
+
     def test_x_summaries_refuse_ambiguous_complete_ids(self):
         for status, ids, body in (
                 ('XPASS', ('case', 'case reason'), 'case reason'),

@@ -20,6 +20,17 @@ PYTEST_LOG_SECTION = re.compile(r'-{3,} Captured log (?:setup|call|teardown) -{3
 PYTEST_ERROR_LOG = re.compile(r'ERROR {4}[A-Za-z_][A-Za-z0-9_.-]*:[A-Za-z0-9_.-]+\.py:[0-9]+(?: .*)?')
 
 
+def _canonical_identity(parser_id, identity):
+    if parser_id in ('pytest-options', 'pytest-options-v2'):
+        opening = identity.find('[')
+        option = identity[opening+1:-1] if opening >= 0 and identity.endswith(']') else ''
+        if option.startswith('/') and not option.startswith('//') and '*' not in option and ']' not in option:
+            identity = identity[:opening] + '[/' + option.rsplit('/', 1)[-1] + ']'
+    elif parser_id == 'matplotlib':
+        identity = identity.replace('MouseButton.LEFT', '1').replace('MouseButton.RIGHT', '3')
+    return identity
+
+
 @dataclass(frozen=True)
 class NativeLogResult:
     cases: tuple[tuple[str, str], ...]
@@ -122,17 +133,23 @@ def parse_native_log(parser_id: str, log: str, required_ids: tuple[str, ...]) ->
             status, identity = match.groups()
             if status in ('XFAIL', 'XPASS'):
                 separator = ' - ' if status == 'XFAIL' else ' '
-                matches = [(identity, None)] if identity in required else []
+                matches = [(identity, None)] if _canonical_identity(parser_id, identity) in required else []
                 # Every boundary is a candidate, including those inside params;
                 # only complete known IDs can select it. Do not scan the roster
                 # for every unrelated summary line.
                 boundary = identity.find(separator)
-                while 0 <= boundary <= 4096:
+                boundaries = 0
+                while boundary >= 0:
+                    boundaries += 1
+                    if boundaries > 4096:
+                        issues.add('summary_boundary_limit'); break
                     node = identity[:boundary]
-                    if node in required:
+                    if _canonical_identity(parser_id, node) in required:
                         matches.append((node, identity[boundary + len(separator):]))
                     boundary = identity.find(separator, boundary + 1)
-                if status == 'XFAIL' and identity.endswith(' -') and identity[:-2] in required:
+                if boundaries > 4096: continue
+                if (status == 'XFAIL' and identity.endswith(' -')
+                        and _canonical_identity(parser_id, identity[:-2]) in required):
                     matches.append((identity[:-2], ''))
                 if len(matches) > 1:
                     issues.add('ambiguous_case'); continue
@@ -163,12 +180,6 @@ def parse_native_log(parser_id: str, log: str, required_ids: tuple[str, ...]) ->
         else:
             continue
         origin = identity
-        if parser_id in ('pytest-options', 'pytest-options-v2'):
-            opening = identity.find('[')
-            option = identity[opening+1:-1] if opening >= 0 and identity.endswith(']') else ''
-            if option.startswith('/') and not option.startswith('//') and '*' not in option and ']' not in option:
-                identity = identity[:opening] + '[/' + option.rsplit('/', 1)[-1] + ']'
-        elif parser_id == 'matplotlib':
-            identity = identity.replace('MouseButton.LEFT', '1').replace('MouseButton.RIGHT', '3')
+        identity = _canonical_identity(parser_id, identity)
         observe(identity, status, origin)
     return result()
