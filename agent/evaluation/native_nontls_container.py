@@ -13,20 +13,28 @@ import time
 import uuid
 
 from agent.evaluation.repository_observer import tree_fingerprint
-from agent.evaluation.native_nontls_profile import FLASK4045, PYTEST9359, SEABORN3010, canonical_pins
+from agent.evaluation.native_nontls_profile import FLASK4045, PYTEST9359, SEABORN3010, XARRAY4493, canonical_pins
 
 LIMIT=12*1024*1024
 
 
-def expected_container(value,inputs,owner,local_id,*,pins):
+def expected_container(value,inputs,owner,local_id,*,pins,materials_root=None):
     """Exact fixed profile, including the sole read-only candidate mount."""
     canonical_pins(pins)
     IMAGE,LABEL,PYTHON=pins.image,pins.label,pins.python
     try:
         h,c,m=value['HostConfig'],value['Config'],value['Mounts']
         fields={'NetworkMode':'none','ReadonlyRootfs':True,'Privileged':False,'PidMode':'',
-            'IpcMode':'private','PidsLimit':64,'Memory':536870912,'MemorySwap':536870912,
-            'NanoCpus':1000000000,'Tmpfs':{'/tmp':'rw,nosuid,nodev,noexec,size=256m'}}
+            'IpcMode':'private','PidsLimit':64,'Memory':pins.memory_bytes,'MemorySwap':pins.memory_bytes,
+            'NanoCpus':1000000000,'Tmpfs':dict([pins.tmpfs_spec.split(':',1)])}
+        mounts={'/trusted':inputs.resolve()}
+        if pins is XARRAY4493:
+            if (not isinstance(materials_root,Path) or not materials_root.is_absolute()
+                    or any(p.is_symlink() or p.is_junction() for p in (materials_root,*materials_root.parents))
+                    or not materials_root.is_dir() or materials_root.resolve()!=materials_root):return False
+            mounts['/materials']=materials_root
+        elif materials_root is not None:return False
+        actual={row['Destination']:row for row in m}
         return (value['Image']==local_id and all(h.get(k)==v for k,v in fields.items())
             and not h.get('CapAdd') and not h.get('GroupAdd') and not h.get('Devices')
             and not h.get('DeviceRequests') and h['LogConfig']['Type']=='none'
@@ -35,10 +43,11 @@ def expected_container(value,inputs,owner,local_id,*,pins):
             and c['Image']==IMAGE and c['User']=='65534:65534' and c['WorkingDir']=='/'
             and c['Entrypoint']==[PYTHON] and c['Cmd']==['-I','-S','-B','/trusted/shim.py']
             and c['Labels']=={'org.opencontainers.image.version':'22.04',LABEL:owner}
-            and len(m)==1 and m[0]['Type']=='bind' and m[0]['RW'] is False
-            and m[0]['Source']==str(inputs.resolve()) and m[0]['Destination']=='/trusted'
-            and m[0]['Propagation']=='rprivate')
-    except (KeyError,TypeError,AttributeError):return False
+            and len(m)==len(mounts) and set(actual)==set(mounts)
+            and all(actual[target]['Type']=='bind' and actual[target]['RW'] is False
+                and actual[target]['Source']==str(source) and actual[target]['Propagation']=='rprivate'
+                for target,source in mounts.items()))
+    except (KeyError,TypeError,AttributeError,OSError,ValueError):return False
 
 
 def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
@@ -49,7 +58,7 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
     ownership=importlib.import_module('agent.evaluation.native_flask.ownership' if pins is FLASK4045
         else 'agent.evaluation.native_nontls_lease')
     owner_kwargs={} if pins is FLASK4045 else {'pins':pins}
-    package='agent.evaluation.native_flask' if pins is FLASK4045 else ('agent.evaluation.native_pytest' if pins is PYTEST9359 else 'agent.evaluation.native_seaborn')
+    package='agent.evaluation.native_flask' if pins is FLASK4045 else ('agent.evaluation.native_pytest' if pins is PYTEST9359 else ('agent.evaluation.native_seaborn' if pins is SEABORN3010 else 'agent.evaluation.native_xarray4493'))
     IMAGE,LABEL,PYTHON=pins.image,pins.label,pins.python
     entered=time.monotonic()
     if (type(timeout_seconds) not in (int,float) or not math.isfinite(timeout_seconds)
@@ -81,14 +90,17 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
         return value.stdout
     try:
         remaining(10)
-        material=importlib.import_module(package+'.candidate')
+        material=importlib.import_module(package+('.execution' if pins is XARRAY4493 else '.candidate'))
         prepared_type=material.PreparedFlaskCandidate if pins is FLASK4045 else (material.PreparedPytestCandidate
-            if pins is PYTEST9359 else material.PreparedSeabornCandidate)
+            if pins is PYTEST9359 else (material.PreparedSeabornCandidate if pins is SEABORN3010 else material.PreparedXarrayExecution))
         def validate_candidate_inputs(value):
             if pins is FLASK4045:material.validate_candidate_inputs(value)
             else:material.validate_candidate_inputs(value,execution_deadline=deadline)
         if type(prepared) is not prepared_type:raise ValueError(f'public_prepared_{pins.key}_candidate_required')
+        if pins is XARRAY4493 and (execution_deadline!=prepared.execution_deadline or lease['deadline']!=prepared.execution_deadline):
+            raise ValueError('original_xarray4493_deadline_not_extensible')
         validate_candidate_inputs(prepared);remaining(10)
+        materials_root=ownership.ordinary(prepared.materials,**owner_kwargs) if pins is XARRAY4493 else None
         directory=ownership.ordinary(prepared.directory,**owner_kwargs)
         if (directory/'consume.started').exists() or (directory/'observation.json').exists():
             # Its original lease, not this new caller, owns any prior RPC outcome.
@@ -108,8 +120,9 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
         if (IMAGE not in local['RepoDigests'] or local['Os']!='linux' or local['Architecture']!='amd64'
                 or not re.fullmatch('sha256:[a-f0-9]{64}',local['Id'])):raise ValueError('fixed_image_identity')
         token=uuid.uuid4().hex;name=pins.name_prefix+uuid.uuid4().hex
+        gate_wait=120 if pins is XARRAY4493 else 30
         shim=("import os,select,sys\nprint('READY:"+token+"',flush=True)\n"
-            "if not select.select([sys.stdin],[],[],30)[0]:raise RuntimeError('gate timeout')\n"
+            f"if not select.select([sys.stdin],[],[],{gate_wait})[0]:raise RuntimeError('gate timeout')\n"
             "if sys.stdin.readline()!='GO:"+token+"\\n':raise RuntimeError('gate denied')\n"
             "os.execve("+repr(PYTHON)+","+repr([PYTHON,*pins.guest_argv])+","
             "{'PATH':'/usr/bin:/bin','HOME':'/tmp','PYTHONDONTWRITEBYTECODE':'1'})\n")
@@ -118,19 +131,23 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
         result.update(inputs_sha256=frozen,candidate_sha256=prepared.candidate_sha256,
             environment_sha256=prepared.environment_sha256)
         remaining(10);ownership.begin_container(lease,name,inputs,local['Id'],**owner_kwargs)
+        extra_mount=[]
+        if pins is XARRAY4493:
+            extra_mount=['--mount',f'type=bind,source={materials_root},target=/materials,readonly']
+        memory='1g' if pins is XARRAY4493 else '512m'
         response=docker('create','--interactive','--pull','never','--name',name,'--label',LABEL+'='+lease['owner'],
             '--network','none','--read-only','--user','65534:65534','--cap-drop','ALL',
-            '--security-opt','no-new-privileges','--pids-limit','64','--memory','512m',
-            '--memory-swap','512m','--cpus','1','--log-driver','none','--workdir','/',
-            '--tmpfs','/tmp:rw,nosuid,nodev,noexec,size=256m','--mount',
-            f'type=bind,source={inputs},target=/trusted,readonly',
+            '--security-opt','no-new-privileges','--pids-limit','64','--memory',memory,
+            '--memory-swap',memory,'--cpus','1','--log-driver','none','--workdir','/',
+            '--tmpfs',pins.tmpfs_spec,'--mount',
+            f'type=bind,source={inputs},target=/trusted,readonly',*extra_mount,
             '--entrypoint',PYTHON,IMAGE,'-I','-S','-B','/trusted/shim.py').strip()
         if not re.fullmatch(b'[a-f0-9]{64}',response):raise ValueError(f'{pins.key}_creation_identity_unknown')
         cid=response.decode();inspected=docker('inspect',cid);value=json.loads(inspected)[0]
         if value.get('Id')!=cid:raise ValueError(f'{pins.key}_creation_identity_unknown')
         ownership.confirm_container(lease,name,value,**owner_kwargs)
         (directory/'inspection.json').write_bytes(inspected)
-        if not expected_container(value,inputs,lease['owner'],local['Id'],pins=pins):raise ValueError('parent_isolation_changed')
+        if not expected_container(value,inputs,lease['owner'],local['Id'],pins=pins,materials_root=materials_root):raise ValueError('parent_isolation_changed')
         remaining(10)
         process=subprocess.Popen(['docker','start','--attach','--interactive',cid],stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,stderr=subprocess.PIPE,shell=False)
@@ -158,6 +175,8 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
         validate_candidate_inputs(prepared)
         if (not validate_status(facts['status']) or facts['cmdline'].split('\0')!=[PYTHON,'-I','-S','-B','/trusted/shim.py','']
                 or failed.is_set() or tree_fingerprint(inputs)!=frozen):raise ValueError('parent_gate_denied')
+        if pins is XARRAY4493:
+            importlib.import_module(package+'.materials').validate_materials(materials_root,execution_deadline=deadline,strict_layout=True)
         remaining(10);result['parent_gate_passed']=True
         process.stdin.write(('GO:'+token+'\n').encode());process.stdin.flush();process.stdin.close()
         result['gate_released']=True
@@ -174,6 +193,8 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
                 or guest.get('environment_sha256')!=prepared.environment_sha256
                 or type(guest.get('exit_code')) is not int):raise ValueError('guest_execution_incomplete')
         if tree_fingerprint(inputs)!=frozen:raise ValueError('inputs_changed_after_gate')
+        if pins is XARRAY4493:
+            importlib.import_module(package+'.materials').validate_materials(materials_root,execution_deadline=deadline,strict_layout=True)
         remaining(10)
         result.update(status='OBSERVED',candidate_import_verified=True,phase=guest['phase'],tests_exit_code=guest['exit_code'])
     except Exception as error:

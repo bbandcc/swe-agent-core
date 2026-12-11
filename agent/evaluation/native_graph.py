@@ -1,4 +1,4 @@
-"""Durable graph assembly for four concrete cooperative native profiles."""
+"""Durable graph assembly for five concrete cooperative native profiles."""
 from agent.evaluation.native_runner import NativeAdmission, NativeRequestsRunner
 from agent.evaluation.repository_runtime import RepositoryRuntimes
 
@@ -12,7 +12,8 @@ def native_graph_factory(runner, identity, event_sink, runtimes):
     from agent.evaluation.native_flask_runner import NativeFlaskRunner
     from agent.evaluation.native_pytest_runner import NativePytestRunner
     from agent.evaluation.native_seaborn_runner import NativeSeabornRunner
-    if type(runner) not in (NativeRequestsRunner, NativeFlaskRunner, NativePytestRunner, NativeSeabornRunner) or type(runtimes) is not RepositoryRuntimes:
+    from agent.evaluation.native_xarray4493_runner import NativeXarray4493Runner
+    if type(runner) not in (NativeRequestsRunner, NativeFlaskRunner, NativePytestRunner, NativeSeabornRunner, NativeXarray4493Runner) or type(runtimes) is not RepositoryRuntimes:
         raise ValueError('Concrete repository dependencies required')
 
     def factory(config, run_id, saver, clock):

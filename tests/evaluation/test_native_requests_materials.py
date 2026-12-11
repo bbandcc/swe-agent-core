@@ -13,6 +13,42 @@ from agent.evaluation.native_requests.tls import (IMAGE, IMAGE_LABELS, LABEL, PY
 
 
 class FixedTLSContracts(unittest.TestCase):
+    def test_existing_volume_stays_a_collision_without_creation_or_deletion(self):
+        with tempfile.TemporaryDirectory() as temp:
+            def docker(*args, **kwargs):
+                if args[:2] != ('volume', 'ls'):
+                    raise AssertionError('foreign volume must remain untouched')
+                return subprocess.CompletedProcess(args, 0, b'swe-fixed-tls-existing\n', b'')
+            directory = Path(temp) / 'run'
+            with patch('agent.evaluation.native_requests.tls.command', side_effect=docker):
+                with self.assertRaisesRegex(ValueError, '^volume_name_collision$'):
+                    with fixed_tls_materials(directory):
+                        self.fail('existing volume cannot yield materials')
+            lease = json.loads((directory / 'lease.json').read_text(encoding='utf-8'))
+            self.assertFalse(lease['volume_attempted'])
+            self.assertFalse(lease['creation_unknown'])
+            self.assertTrue(lease['cleanup_complete'])
+
+    def test_volume_query_failure_is_distinct_and_never_attempts_creation(self):
+        for payload in (b'', b'untrusted partial output'):
+            with self.subTest(payload=payload), tempfile.TemporaryDirectory() as temp:
+                observed = []
+                def docker(*args, **kwargs):
+                    observed.append(args)
+                    if args[:2] != ('volume', 'ls'):
+                        raise AssertionError('query failure must not create or delete resources')
+                    return subprocess.CompletedProcess(args, 1, payload, b'daemon unavailable')
+                directory = Path(temp) / 'run'
+                with patch('agent.evaluation.native_requests.tls.command', side_effect=docker):
+                    with self.assertRaisesRegex(ValueError, '^volume_query_failed$'):
+                        with fixed_tls_materials(directory):
+                            self.fail('failed query cannot yield execution materials')
+                lease = json.loads((directory / 'lease.json').read_text(encoding='utf-8'))
+                self.assertFalse(lease['volume_attempted'])
+                self.assertFalse(lease['creation_unknown'])
+                self.assertTrue(lease['cleanup_complete'])
+                self.assertEqual(lease['operation_error'], 'ValueError:volume_query_failed')
+
     def test_volume_identity_requires_exact_owned_local_volume(self):
         lease = {'volume': 'swe-fixed-tls-'+'a'*32, 'owner': 'a'*32,
                  'created_at': '2026-11-26T00:00:00Z'}

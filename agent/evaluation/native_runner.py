@@ -202,7 +202,8 @@ class NativeAdmission:
         from agent.evaluation.native_flask_runner import NativeFlaskRunner
         from agent.evaluation.native_pytest_runner import NativePytestRunner
         from agent.evaluation.native_seaborn_runner import NativeSeabornRunner
-        if type(runner) not in (NativeRequestsRunner, NativeFlaskRunner, NativePytestRunner, NativeSeabornRunner):
+        from agent.evaluation.native_xarray4493_runner import NativeXarray4493Runner
+        if type(runner) not in (NativeRequestsRunner, NativeFlaskRunner, NativePytestRunner, NativeSeabornRunner, NativeXarray4493Runner):
             raise ValueError('Concrete reviewed native runner required')
         self.runner=runner
 
@@ -210,5 +211,6 @@ class NativeAdmission:
         from agent.evaluation.native_flask_runner import NativeFlaskRunner
         from agent.evaluation.native_pytest_runner import NativePytestRunner
         from agent.evaluation.native_seaborn_runner import NativeSeabornRunner
-        return (runner is self.runner and type(runner) in (NativeRequestsRunner, NativeFlaskRunner, NativePytestRunner, NativeSeabornRunner)
+        from agent.evaluation.native_xarray4493_runner import NativeXarray4493Runner
+        return (runner is self.runner and type(runner) in (NativeRequestsRunner, NativeFlaskRunner, NativePytestRunner, NativeSeabornRunner, NativeXarray4493Runner)
                 and runner.permits(spec,workspace_root))

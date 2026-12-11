@@ -10,7 +10,7 @@ import time
 import uuid
 from agent.workspace import has_single_regular_file_link
 
-from .native_nontls_profile import FLASK4045, canonical_pins
+from .native_nontls_profile import FLASK4045, XARRAY4493, canonical_pins
 
 
 def _profile(lease, pins):
@@ -182,15 +182,21 @@ def cleanup(lease,*,pins,final=False,deadline=None):
 
 
 @contextmanager
-def lease_owner(directory,*,pins,timeout_seconds=300):
+def lease_owner(directory,*,pins,timeout_seconds=300,execution_deadline=None):
     pins=canonical_pins(pins)
     if type(timeout_seconds) not in (int,float) or not math.isfinite(timeout_seconds) or not 20<=timeout_seconds<=pins.lease_limit_seconds:
         raise ValueError(f'bounded_{pins.key}_deadline_required')
+    if pins is XARRAY4493:
+        if (type(execution_deadline) not in (int,float) or not math.isfinite(execution_deadline)
+                or not 0<execution_deadline-time.monotonic()<=pins.lease_limit_seconds):
+            raise ValueError('original_xarray4493_deadline_required')
+    elif execution_deadline is not None:
+        raise ValueError('legacy_owner_deadline_not_configurable')
     directory=ordinary(directory,pins=pins);directory.mkdir(exist_ok=False)
     with _lock(directory/'lease-owner.lock',create=True):
-        end=time.monotonic()+timeout_seconds
+        end=execution_deadline+15 if pins is XARRAY4493 else time.monotonic()+timeout_seconds
         lease={'directory':str(directory),'task_id':pins.task_id,'image':pins.image,'owner':uuid.uuid4().hex,
-            'deadline':end-15,'cleanup_deadline':end,'containers':[],'closed':False,
+            'deadline':execution_deadline if pins is XARRAY4493 else end-15,'cleanup_deadline':end,'containers':[],'closed':False,
             'creation_unknown':False,'creation_in_flight':False,'cleanup_complete':False,'_active':True,'_pins':pins}
         lease['_deadlines']=(lease['deadline'],lease['cleanup_deadline'])
         _persist(lease,pins)

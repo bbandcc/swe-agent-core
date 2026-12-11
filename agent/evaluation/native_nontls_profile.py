@@ -1,4 +1,4 @@
-"""Three frozen NoTLS identities; these data are not execution admission."""
+"""Four frozen NoTLS identities; these data are not execution admission."""
 from dataclasses import dataclass
 
 
@@ -13,6 +13,8 @@ class _NoTlsPins:
     guest_argv: tuple[str, ...]
     case_limit_seconds: int
     lease_limit_seconds: int = 600
+    memory_bytes: int = 536870912
+    tmpfs_spec: str = '/tmp:rw,nosuid,nodev,noexec,size=256m'
 
 
 FLASK4045 = _NoTlsPins(
@@ -36,7 +38,18 @@ SEABORN3010 = _NoTlsPins(
 )
 
 
+XARRAY4493 = _NoTlsPins(
+    'xarray4493', 'pydata__xarray-4493',
+    'swebench/sweb.eval.x86_64.pydata_1776_xarray-4493@sha256:91dbe578c878ea0e7ca979bcbefd7729c048d50e69965a5e6bb442450f1db3de',
+    'swe.xarray4493-candidate.owner', 'swe-xarray4493-candidate-',
+    '/opt/miniconda3/envs/testbed/bin/python', ('-I','-S','-B','/trusted/guest.py'), 360,
+    lease_limit_seconds=1800,
+    memory_bytes=1073741824,
+    tmpfs_spec='/work:noexec,nosuid,nodev,size=256m,uid=65534,gid=65534,mode=700',
+)
+
+
 def canonical_pins(pins: object) -> _NoTlsPins:
-    if pins is not FLASK4045 and pins is not PYTEST9359 and pins is not SEABORN3010:
+    if pins is not FLASK4045 and pins is not PYTEST9359 and pins is not SEABORN3010 and pins is not XARRAY4493:
         raise ValueError('canonical_nontls_profile_required')
     return pins

@@ -231,7 +231,8 @@ def fixed_tls_materials(directory):
     Path(lease['file']).write_text(json.dumps(lease, indent=2), encoding='utf-8')
     try:
         existing = invoke(lease, 'volume', 'ls', '--filter', 'name=^'+lease['volume']+'$', '--format', '{{.Name}}')
-        if existing.returncode or existing.stdout.strip(): raise ValueError('volume_name_collision')
+        if existing.returncode: raise ValueError('volume_query_failed')
+        if existing.stdout.strip(): raise ValueError('volume_name_collision')
         lease['volume_attempted'] = True
         result = invoke(lease, 'volume', 'create', '--driver', 'local', '--label', LABEL+'='+owner, lease['volume'])
         if result.returncode: raise ValueError('volume_create_failed')

@@ -19,13 +19,13 @@ from agent.workspace import WorkspaceAccessPolicy
 
 
 class RepositoryScopeTests(unittest.TestCase):
-    def sdk(self,root,policy,access=None):
+    def sdk(self,root,policy,access=None,*,file_path="src/main.py"):
         sent=[]
         def provider(request):
             sent.append(json.loads(request.content))
             return httpx.Response(200,json={'id':'scope-mock','object':'chat.completion','created':1,
                 'model':'deepseek-v4-flash','choices':[{'index':0,'message':{'role':'assistant',
-                    'content':json.dumps({'tasks':[{'file_path':'src/main.py','logical_task':'fix',
+                    'content':json.dumps({'tasks':[{'file_path':file_path,'logical_task':'fix',
                         'atomic_tasks':[{'atomic_task':'Change return value'}]}]})},'finish_reason':'stop'}],
                 'usage':{'prompt_tokens':10,'completion_tokens':5,'total_tokens':15}})
         client=httpx.Client(transport=httpx.MockTransport(provider),trust_env=False,follow_redirects=False)
@@ -97,6 +97,31 @@ class RepositoryScopeTests(unittest.TestCase):
                     self.assertIn('"visible_immutable_prefixes":'+json.dumps(list(policy.immutable_paths),separators=(',',':')),text)
                     self.assertIn('"test_trees_evaluator_owned":{"tests":true,"testing":true}',text)
                     self.assertLessEqual(len(json.dumps(sent[0],ensure_ascii=False,separators=(',',':')).encode()),16384)
+
+    def test_xarray_scope_reaches_sdk_with_all_immutable_paths_within_original_limits(self):
+        from agent.evaluation.native_xarray4493.candidate import fixed_policy
+        from agent.evaluation.repository_scope import inject_repository_scope,MAX_SCOPE_BYTES
+        policy=fixed_policy()
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);target=root/'xarray/core/variable.py'
+            target.parent.mkdir(parents=True);target.write_bytes(b'value=1\n')
+            runtime,sent=self.sdk(root,policy,file_path='xarray/core/variable.py')
+            values=self.values('xarray/core/variable.py\n'*100);before=deepcopy(values)
+            result=runtime.architect.extract_implementation_plan(values)
+            self.assertIsNone(result.error_code,result)
+            self.assertEqual(len(sent),1);self.assertEqual(values,before)
+            header=inject_repository_scope({'codebase_structure':''},policy,runtime.access_policy)['codebase_structure']
+            self.assertEqual(MAX_SCOPE_BYTES,512)
+            self.assertLessEqual(len(header.encode()),512)
+            text='\n'.join(m['content'] for m in sent[0]['messages'])
+            self.assertIn(header,text)
+            self.assertIn('"visible_immutable_prefixes":'+json.dumps(list(policy.immutable_paths),separators=(',',':')),text)
+            self.assertIn('"editable_prefixes":["xarray"]',text)
+            self.assertIn('"test_trees_evaluator_owned":{"tests":true,"testing":true}',text)
+            self.assertIn('immutable paths/descendants read-only',text)
+            self.assertNotIn('xarray/tests',text)
+            self.assertLessEqual(len(json.dumps(sent[0],ensure_ascii=False,separators=(',',':')).encode()),16384)
+            self.assertTrue(repository_plan_allowed(result.value,root,policy,runtime.access_policy))
 
     def test_scope_budget_rejects_oversized_utf8_metadata_before_sdk_dispatch(self):
         with tempfile.TemporaryDirectory() as directory:

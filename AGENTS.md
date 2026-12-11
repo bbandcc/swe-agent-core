@@ -45,6 +45,12 @@
 3. 每次提交必须功能完整、测试通过、业务可用；使用 Conventional Commits 格式和中文主题，不添加 `Co-Authored-By`。
 4. 每次完成后说明：改了什么、为什么、参考依据、验证结果、已知限制和下一步建议。
 
+## Orca 协作分工
+
+默认由 Codex 负责架构设计、疑难排错与终审，Antigravity 负责主力开发、源码阅读、测试和文档；具体切片以用户安排为准。
+
+串行接力交付完整提交、验证证据及已知限制；并行开发使用独立 branch/worktree，先约定文件范围，避免同时写入同一工作目录。整合后重新验证，交接细则见 [Orca 交接说明](docs/ORCA_HANDOFF.md)。
+
 ## 当前 S1 切片
 
 公开的单步 seam 保持为 `WorkspaceEditor.apply(proposal) -> EditResult`；同文件多步执行使用 `begin(path) → stage(transaction, proposal)... → commit(transaction)`。每个 proposal 必须带 task identity；stage 只更新内存 working copy，全部成功后才写盘一次。Architect/Developer 运行依赖和模型配置从外部注入，所有模型可调用的读取工具统一经过 workspace path resolver。测试只通过公开 interface、编译图事件、结构化结果和最终文件内容验收。

@@ -36,6 +36,13 @@ def inject_repository_scope(values,policy,access_policy):
         'Evaluator-owned test trees: no creates/edits.\n'
         '[/TRUSTED REPOSITORY SCOPE]\n')
     if len(header.encode('utf-8'))>MAX_SCOPE_BYTES:
+        # Preserve complete policy metadata; compact guidance before rejecting.
+        header=('[TRUSTED REPOSITORY SCOPE]\n'
+            +json.dumps(public,ensure_ascii=False,separators=(',',':'))+'\n'
+            'Workspace-relative. Edit prefixes only; immutable paths/descendants read-only.\n'
+            'Hidden/oracle access and owned-test creates/edits forbidden.\n'
+            '[/TRUSTED REPOSITORY SCOPE]\n')
+    if len(header.encode('utf-8'))>MAX_SCOPE_BYTES:
         raise ValueError('Public repository scope exceeds its byte limit')
     projected['codebase_structure']=header+projected['codebase_structure']
     return projected
