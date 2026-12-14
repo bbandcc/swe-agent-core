@@ -36,7 +36,7 @@ def runner_identity(*,execution_deadline):
         'native_runner.py','native_graph.py','repository_runtime.py')]
     paths += list((agent/'verification').glob('*.py'))+list((agent/'artifacts').glob('*.py'))
     paths += list((agent/'runtime').glob('*.py'))
-    paths += [agent/'outcome.py',project/'pyproject.toml',project/'uv.lock']
+    paths += [agent/'graph.py',agent/'outcome.py',project/'pyproject.toml',project/'uv.lock']
     if len(paths)>128:raise ValueError('bounded_Xarray_runner_sources_required')
     for path in paths:
         profile.check_deadline(execution_deadline)
@@ -219,7 +219,8 @@ class NativeXarray4493Runner:
         return capture(self.generation_root,execution_deadline=end)[1]
 
     def bind_attempts(self,result,*,runtime_root):
-        if (self.lease.get('cleanup_complete') is not True or self.lease.get('closed') is not True
+        if (not ownership.xarray4493_owner_is_sealed(self.lease)
+                or self.lease.get('cleanup_complete') is not True or self.lease.get('closed') is not True
                 or self.lease.get('creation_unknown') or self.lease.get('creation_in_flight')
                 or self.lease.get('_deadlines')!=self._deadlines
                 or runner_identity(execution_deadline=self._end)!=self._code
@@ -230,6 +231,30 @@ class NativeXarray4493Runner:
             receipts=self.receipts,native_attempts=tuple(self.native_attempts),source_reader=self._source,
             receipt_prefix='native_receipt=',case_mapping=self.case_mapping,expected_image=profile.IMAGE,
             expected_environment_sha256=self.environment_sha)
+
+    def finalize_resources(self):
+        """Close this original active owner before durable graph END, without replay."""
+        result={'profile':'xarray4493','status':'UNKNOWN','code':'cleanup_unknown'}
+        try:
+            lease=self.lease
+            if (lease.get('_pins') is not XARRAY4493 or lease.get('_active') is not True
+                    or lease.get('owner')!=self._owner or _ordinary(lease['directory'])!=self.owner_root
+                    or lease.get('_deadlines')!=self._deadlines or self._deadlines!=(self._end,self._end+15)
+                    or (lease.get('deadline'),lease.get('cleanup_deadline'))!=self._deadlines):
+                result['code']='owner_identity_changed';return result
+            # Cleanup's original E+15 horizon is allowed to outlive E; it grants no execution.
+            try:
+                code_matches=runner_identity(execution_deadline=self._deadlines[1])==self._code
+                identity_code='source_identity_changed'
+            except (OSError,ValueError,TypeError,KeyError,AttributeError):
+                code_matches=False;identity_code='source_identity_unverified'
+            if not code_matches:result['code']=identity_code
+            report=ownership.seal_xarray4493(lease)
+            if code_matches and report.get('status')=='CLEANED' and report.get('cleanup_complete') is True:
+                result.update(status='CLEANED',code='owner_sealed')
+        except (OSError,ValueError,TypeError,KeyError,AttributeError):
+            if not result['code'].startswith('source_identity_'):result['code']='cleanup_seal_failed'
+        return result
 
     def _error(self,spec):
         spec=self._spec

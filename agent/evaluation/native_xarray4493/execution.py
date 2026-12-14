@@ -32,7 +32,8 @@ class PreparedXarrayExecution:
 def host_identity(*,execution_deadline):
     end=execution_deadline;result=candidate.host_identity(execution_deadline=end)
     package=Path(__file__).resolve().parent;agent_root=package.parents[1]
-    names=('execution.py','materials.py','container.py','runtime.py','guest.py','observer.py','result.py','cases.py')
+    names=('execution.py','materials.py','container.py','runtime.py','guest.py','observer.py','result.py','cases.py',
+        'archive.py','material_volume.py','material_volume_contract.py','material_volume_command.py')
     paths=[package/n for n in names]+[package.parent/n for n in ('native_nontls_profile.py','native_nontls_lease.py','native_nontls_container.py','native_log.py','native_sympy_log.py')]
     from agent.workspace import has_single_regular_file_link
     for path in paths:

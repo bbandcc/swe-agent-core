@@ -13,12 +13,12 @@ import time
 import uuid
 
 from agent.evaluation.repository_observer import tree_fingerprint
-from agent.evaluation.native_nontls_profile import FLASK4045, PYTEST9359, SEABORN3010, XARRAY4493, canonical_pins
+from agent.evaluation.native_nontls_profile import FLASK4045, FLASK5063, PYTEST9359, SEABORN3010, SYMPY14308, XARRAY4493, canonical_pins
 
 LIMIT=12*1024*1024
 
 
-def expected_container(value,inputs,owner,local_id,*,pins,materials_root=None):
+def expected_container(value,inputs,owner,local_id,*,pins,materials_root=None,material_volume=None):
     """Exact fixed profile, including the sole read-only candidate mount."""
     canonical_pins(pins)
     IMAGE,LABEL,PYTHON=pins.image,pins.label,pins.python
@@ -28,13 +28,23 @@ def expected_container(value,inputs,owner,local_id,*,pins,materials_root=None):
             'IpcMode':'private','PidsLimit':64,'Memory':pins.memory_bytes,'MemorySwap':pins.memory_bytes,
             'NanoCpus':1000000000,'Tmpfs':dict([pins.tmpfs_spec.split(':',1)])}
         mounts={'/trusted':inputs.resolve()}
-        if pins is XARRAY4493:
+        if material_volume is not None:
+            if pins is not XARRAY4493 or materials_root is not None:return False
+        elif pins is XARRAY4493:
             if (not isinstance(materials_root,Path) or not materials_root.is_absolute()
                     or any(p.is_symlink() or p.is_junction() for p in (materials_root,*materials_root.parents))
                     or not materials_root.is_dir() or materials_root.resolve()!=materials_root):return False
             mounts['/materials']=materials_root
         elif materials_root is not None:return False
         actual={row['Destination']:row for row in m}
+        if material_volume is not None:
+            from .native_xarray4493.material_volume_contract import matches_reader_mounts
+            mounts_ok=matches_reader_mounts(value,inputs.resolve(),material_volume,owner)
+        else:
+            mounts_ok=(len(m)==len(mounts) and set(actual)==set(mounts)
+                and all(actual[target]['Type']=='bind' and actual[target]['RW'] is False
+                    and actual[target]['Source']==str(source) and actual[target]['Propagation']=='rprivate'
+                    for target,source in mounts.items()))
         return (value['Image']==local_id and all(h.get(k)==v for k,v in fields.items())
             and not h.get('CapAdd') and not h.get('GroupAdd') and not h.get('Devices')
             and not h.get('DeviceRequests') and h['LogConfig']['Type']=='none'
@@ -43,10 +53,7 @@ def expected_container(value,inputs,owner,local_id,*,pins,materials_root=None):
             and c['Image']==IMAGE and c['User']=='65534:65534' and c['WorkingDir']=='/'
             and c['Entrypoint']==[PYTHON] and c['Cmd']==['-I','-S','-B','/trusted/shim.py']
             and c['Labels']=={'org.opencontainers.image.version':'22.04',LABEL:owner}
-            and len(m)==len(mounts) and set(actual)==set(mounts)
-            and all(actual[target]['Type']=='bind' and actual[target]['RW'] is False
-                and actual[target]['Source']==str(source) and actual[target]['Propagation']=='rprivate'
-                for target,source in mounts.items()))
+            and mounts_ok)
     except (KeyError,TypeError,AttributeError,OSError,ValueError):return False
 
 
@@ -58,7 +65,7 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
     ownership=importlib.import_module('agent.evaluation.native_flask.ownership' if pins is FLASK4045
         else 'agent.evaluation.native_nontls_lease')
     owner_kwargs={} if pins is FLASK4045 else {'pins':pins}
-    package='agent.evaluation.native_flask' if pins is FLASK4045 else ('agent.evaluation.native_pytest' if pins is PYTEST9359 else ('agent.evaluation.native_seaborn' if pins is SEABORN3010 else 'agent.evaluation.native_xarray4493'))
+    package='agent.evaluation.native_'+pins.key
     IMAGE,LABEL,PYTHON=pins.image,pins.label,pins.python
     entered=time.monotonic()
     if (type(timeout_seconds) not in (int,float) or not math.isfinite(timeout_seconds)
@@ -78,6 +85,7 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
     result={'status':'REJECTED','execution_admitted':False,'execution_started':False,'gate_released':False,
         'parent_gate_passed':False,'candidate_import_verified':False,'cleanup_complete':False,'creation_unknown':False}
     process=None;readers=[];output=[bytearray(),bytearray()];failed=threading.Event();directory=None;owns_case=False
+    volume=None
     def remaining(limit):
         left=deadline-time.monotonic()
         if left<=0:raise ValueError(f'{pins.key}_case_deadline')
@@ -91,8 +99,11 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
     try:
         remaining(10)
         material=importlib.import_module(package+('.execution' if pins is XARRAY4493 else '.candidate'))
-        prepared_type=material.PreparedFlaskCandidate if pins is FLASK4045 else (material.PreparedPytestCandidate
-            if pins is PYTEST9359 else (material.PreparedSeabornCandidate if pins is SEABORN3010 else material.PreparedXarrayExecution))
+        type_name = ('PreparedFlaskCandidate' if pins is FLASK4045 else 'PreparedFlask5063Candidate' if pins is FLASK5063
+            else 'PreparedPytestCandidate' if pins is PYTEST9359 else 'PreparedSeabornCandidate' if pins is SEABORN3010
+            else 'PreparedSympy14308Candidate' if pins is SYMPY14308
+            else 'PreparedXarrayExecution')
+        prepared_type = getattr(material, type_name)
         def validate_candidate_inputs(value):
             if pins is FLASK4045:material.validate_candidate_inputs(value)
             else:material.validate_candidate_inputs(value,execution_deadline=deadline)
@@ -116,6 +127,15 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
         inputs=case/'inputs';shutil.copytree(prepared.inputs,inputs,symlinks=False)
         if tree_fingerprint(inputs)!=tree_fingerprint(prepared.inputs):raise ValueError('copied_materials_changed')
         validate_candidate_inputs(prepared);remaining(10)
+        if pins is XARRAY4493 and lease.get('_material_archive') is not None:
+            from .native_xarray4493.material_volume import ready_material_volume,stage_material_archive
+            if 'material_transport' not in lease:
+                manifest=(materials_root/'manifest.json').read_bytes()
+                stage_material_archive(lease['_material_archive'],manifest,lease,execution_deadline=deadline)
+            volume=ready_material_volume(lease,execution_deadline=deadline)
+            result['material_volume']=volume
+        elif 'material_transport' in lease:
+            raise ValueError('material_volume_requires_trusted_lease_opt_in')
         local=json.loads(docker('image','inspect',IMAGE))[0]
         if (IMAGE not in local['RepoDigests'] or local['Os']!='linux' or local['Architecture']!='amd64'
                 or not re.fullmatch('sha256:[a-f0-9]{64}',local['Id'])):raise ValueError('fixed_image_identity')
@@ -132,7 +152,9 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
             environment_sha256=prepared.environment_sha256)
         remaining(10);ownership.begin_container(lease,name,inputs,local['Id'],**owner_kwargs)
         extra_mount=[]
-        if pins is XARRAY4493:
+        if volume is not None:
+            extra_mount=['--mount',f"type=volume,source={volume['Name']},target=/materials,readonly,volume-nocopy"]
+        elif pins is XARRAY4493:
             extra_mount=['--mount',f'type=bind,source={materials_root},target=/materials,readonly']
         memory='1g' if pins is XARRAY4493 else '512m'
         response=docker('create','--interactive','--pull','never','--name',name,'--label',LABEL+'='+lease['owner'],
@@ -147,7 +169,10 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
         if value.get('Id')!=cid:raise ValueError(f'{pins.key}_creation_identity_unknown')
         ownership.confirm_container(lease,name,value,**owner_kwargs)
         (directory/'inspection.json').write_bytes(inspected)
-        if not expected_container(value,inputs,lease['owner'],local['Id'],pins=pins,materials_root=materials_root):raise ValueError('parent_isolation_changed')
+        if not expected_container(value,inputs,lease['owner'],local['Id'],pins=pins,
+                materials_root=materials_root if volume is None else None,
+                **({'material_volume':volume} if volume is not None else {})):
+            raise ValueError('parent_isolation_changed')
         remaining(10)
         process=subprocess.Popen(['docker','start','--attach','--interactive',cid],stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,stderr=subprocess.PIPE,shell=False)
@@ -177,6 +202,8 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
                 or failed.is_set() or tree_fingerprint(inputs)!=frozen):raise ValueError('parent_gate_denied')
         if pins is XARRAY4493:
             importlib.import_module(package+'.materials').validate_materials(materials_root,execution_deadline=deadline,strict_layout=True)
+            if volume is not None and ready_material_volume(lease,execution_deadline=deadline)!=volume:
+                raise ValueError('material_volume_changed_before_go')
         remaining(10);result['parent_gate_passed']=True
         process.stdin.write(('GO:'+token+'\n').encode());process.stdin.flush();process.stdin.close()
         result['gate_released']=True
@@ -195,6 +222,8 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
         if tree_fingerprint(inputs)!=frozen:raise ValueError('inputs_changed_after_gate')
         if pins is XARRAY4493:
             importlib.import_module(package+'.materials').validate_materials(materials_root,execution_deadline=deadline,strict_layout=True)
+            if volume is not None and ready_material_volume(lease,execution_deadline=deadline)!=volume:
+                raise ValueError('material_volume_changed_after_guest')
         remaining(10)
         result.update(status='OBSERVED',candidate_import_verified=True,phase=guest['phase'],tests_exit_code=guest['exit_code'])
     except Exception as error:
@@ -209,7 +238,11 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
         try:
             cleanup_fn=ownership.cleanup_flask if pins is FLASK4045 else ownership.cleanup
             cleanup=cleanup_fn(lease,deadline=cleanup_end,**owner_kwargs)
-            result.update(cleanup_complete=cleanup['cleanup_complete'],cleanup_issues=cleanup['issues'],
+            case_clean=cleanup['cleanup_complete']
+            if volume is not None and cleanup['status']=='RETAINED':
+                case_clean=cleanup.get('case_cleanup_complete') is True and not cleanup['issues']
+                result.update(material_volume_retained=True,owner_cleanup_complete=False)
+            result.update(cleanup_complete=case_clean,cleanup_issues=cleanup['issues'],
                 creation_unknown=lease['creation_unknown'])
         except Exception as error:result.update(cleanup_complete=False,cleanup_error=type(error).__name__)
         result['creation_unknown']=bool(lease['creation_unknown'] or lease['creation_in_flight'])

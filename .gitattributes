@@ -2,6 +2,9 @@ tests/tools/fixtures/*.js text eol=lf
 tests/tools/fixtures/*.jsx text eol=lf
 tests/tools/fixtures/*.ts text eol=lf
 tests/tools/fixtures/*.tsx text eol=lf
+research/xarray4493_profile/c4-evidence/** -text -whitespace
+research/continuation_20261212/native-inputs-evidence/** -text -whitespace
+research/continuation_20261212/local-continuation-evidence/** -text -whitespace
 research/swebench-20261112/run_fixed_controls.py text eol=lf
 # Preserve raw native evidence, including reporter trailing spaces.
 research/sympy18835_profile/ORIGINAL_LOG.txt -whitespace

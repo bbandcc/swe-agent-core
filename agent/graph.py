@@ -95,6 +95,34 @@ class AgentState(DurableBudgetState):
         description="Effective patch digest history for bounded repair",
     )
     outcome: WorkflowOutcome = Field(WorkflowOutcome.PENDING)
+    native_resource_seal: dict[str, str] | None = Field(None)
+
+    @field_validator("native_resource_seal", mode="before")
+    @classmethod
+    def _bounded_native_resource_seal(cls, value):
+        if value is None:
+            return None
+        from agent.evaluation.native_runner import REVIEWED_NATIVE_SEAL_PROFILES
+
+        codes = {
+            "owner_identity_changed",
+            "cleanup_unknown",
+            "cleanup_seal_failed",
+            "source_identity_unverified",
+            "source_identity_changed",
+            "owner_sealed",
+        }
+        if (
+            type(value) is not dict
+            or set(value) != {"profile", "status", "code"}
+            or any(type(v) is not str for v in value.values())
+            or value["profile"] not in REVIEWED_NATIVE_SEAL_PROFILES
+            or value["status"] not in {"CLEANED", "UNKNOWN"}
+            or value["code"] not in codes
+            or (value["status"] == "CLEANED") != (value["code"] == "owner_sealed")
+        ):
+            raise ValueError("Invalid bounded native resource seal.")
+        return value
 
     @field_validator("baseline_verification", "post_verification", mode="before")
     @classmethod
@@ -167,7 +195,7 @@ def create_workflow_graph(
         return verification.route_after_post(state)
 
     def finalize_outcome(state: AgentState) -> dict[str, Any]:
-        return verification.finalize_outcome(state)
+        return {**verification.finalize_outcome(state),**verification.finalize_resources()}
 
     def route_after_runtime_node(state: AgentState) -> str:
         return "fail" if state.runtime_error_code is not None else "continue"
@@ -177,6 +205,7 @@ def create_workflow_graph(
             "outcome": WorkflowOutcome.FAILED,
             "developer_status": DeveloperStatus.FAILED,
             "developer_message": state.runtime_message,
+            **verification.finalize_resources(),
         }
 
     def persist_node(

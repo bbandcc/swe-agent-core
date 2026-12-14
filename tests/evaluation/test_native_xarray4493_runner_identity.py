@@ -10,9 +10,12 @@ class XarrayRunnerIdentityTests(unittest.TestCase):
     def test_public_runtime_record_and_contract_implementations_are_bound(self):
         from agent.evaluation.native_xarray4493_runner import runner_identity
         from agent.runtime.trajectory import AuditStatus,RunRecord
+        from agent.graph import create_workflow_graph
+        from agent.evaluation.native_runner import NativeAdmission
+        from agent.evaluation.native_nontls_lease import seal_xarray4493
         project=Path(__file__).resolve().parents[2]
         identity=runner_identity(execution_deadline=time.monotonic()+30)
-        for public_type in (RunRecord,AuditStatus):
+        for public_type in (RunRecord,AuditStatus,create_workflow_graph,NativeAdmission,seal_xarray4493):
             with self.subTest(public_type=public_type.__name__,module=public_type.__module__):
                 source=inspect.getsourcefile(public_type)
                 self.assertIsNotNone(source,'Actual public implementation source must be available')

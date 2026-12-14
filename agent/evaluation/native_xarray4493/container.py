@@ -1,4 +1,5 @@
 """Fixed Xarray lifecycle wrapper; execution never grants graph admission."""
+from contextlib import contextmanager
 from agent.evaluation import native_nontls_container as _shared
 from agent.evaluation import native_nontls_lease as _owner
 from agent.evaluation.native_nontls_profile import XARRAY4493
@@ -20,8 +21,16 @@ def observe(prepared,lease,*,execution_deadline,timeout_seconds=360):
     return _shared.observe(prepared,lease,pins=XARRAY4493,execution_deadline=execution_deadline,timeout_seconds=timeout_seconds)
 
 
-def lease_owner(directory,*,execution_deadline):
-    return _owner.lease_owner(directory,pins=XARRAY4493,execution_deadline=execution_deadline)
+@contextmanager
+def lease_owner(directory,*,execution_deadline,material_archive=None):
+    """Opt in to the fixed archive as trusted input, under the original lease."""
+    from .archive import MaterialArchive
+    if material_archive is not None and type(material_archive) is not MaterialArchive:
+        raise ValueError('fixed_material_archive_type_required')
+    with _owner.lease_owner(directory,pins=XARRAY4493,execution_deadline=execution_deadline) as lease:
+        if material_archive is not None:
+            lease['_material_archive']=material_archive
+        yield lease
 
 
 def recover_xarray4493(directory,*,timeout_seconds=30):

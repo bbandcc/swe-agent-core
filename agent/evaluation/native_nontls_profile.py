@@ -1,4 +1,4 @@
-"""Four frozen NoTLS identities; these data are not execution admission."""
+"""Frozen NoTLS identities; these data are not execution admission."""
 from dataclasses import dataclass
 
 
@@ -23,6 +23,12 @@ FLASK4045 = _NoTlsPins(
     'swe.flask-candidate.owner', 'swe-flask-candidate-',
     '/opt/miniconda3/envs/testbed/bin/python', ('-I', '-B', '/trusted/guest.py'), 150,
 )
+FLASK5063 = _NoTlsPins(
+    'flask5063', 'pallets__flask-5063',
+    'swebench/sweb.eval.x86_64.pallets_1776_flask-5063@sha256:e661f7a19d411a7b0c26e493fafbe145e3726672faec51ce7accfa269e99a164',
+    'swe.flask5063-candidate.owner', 'swe-flask5063-candidate-',
+    '/opt/miniconda3/envs/testbed/bin/python', ('-I', '-S', '-B', '/trusted/guest.py'), 150,
+)
 PYTEST9359 = _NoTlsPins(
     'pytest', 'pytest-dev__pytest-9359',
     'swebench/sweb.eval.x86_64.pytest-dev_1776_pytest-9359@sha256:05b6b341a6dd4a1ac65c2e2e2bf01f908cd0f6e1865c4a57e3f473be5bf5ba5c',
@@ -35,6 +41,12 @@ SEABORN3010 = _NoTlsPins(
     'swebench/sweb.eval.x86_64.mwaskom_1776_seaborn-3010@sha256:9f0f58e6cdffc87de2276e55d2f878155d52bfe403d7621d52f3d39c12b3deda',
     'swe.seaborn-candidate.owner', 'swe-seaborn-candidate-',
     '/opt/miniconda3/envs/testbed/bin/python', ('-I', '-S', '-B', '/trusted/guest.py'), 300,
+)
+SYMPY14308 = _NoTlsPins(
+    'sympy14308', 'sympy__sympy-14308',
+    'swebench/sweb.eval.x86_64.scikit-learn_1776_scikit-learn-13496@sha256:50a7f61f8c04f76a665865e6431306d64e741a9447fb9ee23edfac0fad72e00a',
+    'swe.sympy14308-candidate.owner', 'swe-sympy14308-candidate-',
+    '/opt/miniconda3/envs/testbed/bin/python', ('-I', '-S', '-B', '/trusted/guest.py'), 220,
 )
 
 
@@ -50,6 +62,6 @@ XARRAY4493 = _NoTlsPins(
 
 
 def canonical_pins(pins: object) -> _NoTlsPins:
-    if pins is not FLASK4045 and pins is not PYTEST9359 and pins is not SEABORN3010 and pins is not XARRAY4493:
+    if not any(pins is profile for profile in (FLASK4045, FLASK5063, PYTEST9359, SEABORN3010, SYMPY14308, XARRAY4493)):
         raise ValueError('canonical_nontls_profile_required')
     return pins

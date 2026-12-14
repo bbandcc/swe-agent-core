@@ -1,5 +1,5 @@
-"""Durable graph assembly for five concrete cooperative native profiles."""
-from agent.evaluation.native_runner import NativeAdmission, NativeRequestsRunner
+"""Durable graph assembly for the concrete cooperative native profiles."""
+from agent.evaluation.native_runner import NativeAdmission
 from agent.evaluation.repository_runtime import RepositoryRuntimes
 
 # A code-owned native profile policy, bound by the run's AgentCodeRevision.
@@ -9,12 +9,12 @@ NATIVE_ARCHITECT_RESEARCH_ROUNDS = 1
 
 def native_graph_factory(runner, identity, event_sink, runtimes):
     """Return the durable graph seam; no provider, workspace or sink globals."""
-    from agent.evaluation.native_flask_runner import NativeFlaskRunner
-    from agent.evaluation.native_pytest_runner import NativePytestRunner
-    from agent.evaluation.native_seaborn_runner import NativeSeabornRunner
-    from agent.evaluation.native_xarray4493_runner import NativeXarray4493Runner
-    if type(runner) not in (NativeRequestsRunner, NativeFlaskRunner, NativePytestRunner, NativeSeabornRunner, NativeXarray4493Runner) or type(runtimes) is not RepositoryRuntimes:
+    if type(runtimes) is not RepositoryRuntimes:
         raise ValueError('Concrete repository dependencies required')
+    try:
+        admission = NativeAdmission(runner)
+    except ValueError as error:
+        raise ValueError('Concrete repository dependencies required') from error
 
     def factory(config, run_id, saver, clock):
         from agent.architect.graph import create_architect_workflow
@@ -42,6 +42,6 @@ def native_graph_factory(runner, identity, event_sink, runtimes):
             verification_specs=config.verification_specs, verification_runner=runner,
             workspace_root=config.workspace_root, runtime_root=config.runtime_root,
             durable_runtime=True, clock=clock, secret_filter=secrets, event_recorder=recorder,
-            access_policy=config.access_policy, reviewed_inputs=NativeAdmission(runner),
+            access_policy=config.access_policy, reviewed_inputs=admission,
         ).compile(checkpointer=saver)
     return factory

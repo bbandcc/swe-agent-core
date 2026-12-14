@@ -197,20 +197,66 @@ class NativeRequestsRunner:
             status=VerificationCheckStatus.EXECUTION_ERROR,exit_code=None,message=message)
 
 
+REVIEWED_NATIVE_SEAL_PROFILES = frozenset({'flask5063', 'sympy14308', 'xarray4493'})
+
+
+def _concrete_native_runner_types():
+    from agent.evaluation.native_flask_runner import NativeFlaskRunner
+    from agent.evaluation.native_flask5063_runner import NativeFlask5063Runner
+    from agent.evaluation.native_pytest_runner import NativePytestRunner
+    from agent.evaluation.native_seaborn_runner import NativeSeabornRunner
+    from agent.evaluation.native_sympy14308_runner import NativeSympy14308Runner
+    from agent.evaluation.native_xarray4493_runner import NativeXarray4493Runner
+    return (
+        NativeRequestsRunner,
+        NativeFlaskRunner,
+        NativeFlask5063Runner,
+        NativePytestRunner,
+        NativeSeabornRunner,
+        NativeSympy14308Runner,
+        NativeXarray4493Runner,
+    )
+
+
+def _concrete_native_runner(runner):
+    return type(runner) in _concrete_native_runner_types()
+
+
+def _sealable_native_runner_profiles():
+    from agent.evaluation.native_flask5063_runner import NativeFlask5063Runner
+    from agent.evaluation.native_sympy14308_runner import NativeSympy14308Runner
+    from agent.evaluation.native_xarray4493_runner import NativeXarray4493Runner
+    return {
+        NativeFlask5063Runner: 'flask5063',
+        NativeSympy14308Runner: 'sympy14308',
+        NativeXarray4493Runner: 'xarray4493',
+    }
+
+
 class NativeAdmission:
     def __init__(self,runner):
-        from agent.evaluation.native_flask_runner import NativeFlaskRunner
-        from agent.evaluation.native_pytest_runner import NativePytestRunner
-        from agent.evaluation.native_seaborn_runner import NativeSeabornRunner
-        from agent.evaluation.native_xarray4493_runner import NativeXarray4493Runner
-        if type(runner) not in (NativeRequestsRunner, NativeFlaskRunner, NativePytestRunner, NativeSeabornRunner, NativeXarray4493Runner):
+        if not _concrete_native_runner(runner):
             raise ValueError('Concrete reviewed native runner required')
         self.runner=runner
 
+    def finalize_resources(self,runner,workspace_root):
+        """Seal graph-terminal resources for reviewed native runners that support it."""
+        sealable=_sealable_native_runner_profiles()
+        runner_type=type(runner)
+        profile=sealable.get(runner_type)
+        if profile is None:
+            self_profile=sealable.get(type(self.runner))
+            if self_profile is not None:
+                return {'profile':self_profile,'status':'UNKNOWN','code':'owner_identity_changed'}
+            return None
+        try:
+            matches=(runner is self.runner and _concrete_native_runner(runner)
+                and Path(workspace_root).resolve()==runner.generation_root)
+        except (AttributeError,OSError,ValueError,TypeError,RuntimeError):matches=False
+        if not matches:
+            return {'profile':profile,'status':'UNKNOWN','code':'owner_identity_changed'}
+        # Do not accept an instance-overridden method as cleanup authority.
+        return runner_type.finalize_resources(runner)
+
     def permits(self,spec,runner,workspace_root):
-        from agent.evaluation.native_flask_runner import NativeFlaskRunner
-        from agent.evaluation.native_pytest_runner import NativePytestRunner
-        from agent.evaluation.native_seaborn_runner import NativeSeabornRunner
-        from agent.evaluation.native_xarray4493_runner import NativeXarray4493Runner
-        return (runner is self.runner and type(runner) in (NativeRequestsRunner, NativeFlaskRunner, NativePytestRunner, NativeSeabornRunner, NativeXarray4493Runner)
-                and runner.permits(spec,workspace_root))
+        return runner is self.runner and _concrete_native_runner(runner) and runner.permits(spec,workspace_root)

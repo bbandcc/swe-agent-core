@@ -695,6 +695,20 @@ class VerificationController:
             return {"outcome": WorkflowOutcome.FAILED}
         return {"outcome": state.outcome}
 
+    def finalize_resources(self) -> dict[str, Any]:
+        """Seal only code-owned native resources; normal verification is unchanged."""
+        from agent.evaluation.native_runner import NativeAdmission
+        if type(self._reviewed_inputs) is not NativeAdmission:return {}
+        proof=NativeAdmission.finalize_resources(self._reviewed_inputs,self._runner,self._workspace_root)
+        if proof is None:return {}
+        update={"native_resource_seal":proof}
+        if proof.get('status')!='CLEANED':
+            update.update(outcome=WorkflowOutcome.FAILED,
+                verification_status=VerificationStatus.VERIFICATION_ERROR,
+                verification_message='Native terminal resource cleanup was not sealed.',
+                acceptance=_insufficient_acceptance())
+        return update
+
     def _dispatch(self, spec: VerificationSpec, *, attempt=None) -> VerificationResult | VerificationSummary:
         from agent.evaluation.pilot_workflow import PilotAdmission
         from agent.evaluation.swebench_cooperative import CooperativeAdmission

@@ -1,16 +1,22 @@
 """Closed NoTLS container leases and independent cleanup, never task resumption."""
 from contextlib import contextmanager
+import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import time
 import uuid
 from agent.workspace import has_single_regular_file_link
 
-from .native_nontls_profile import FLASK4045, XARRAY4493, canonical_pins
+from .native_nontls_profile import FLASK4045, FLASK5063, SYMPY14308, XARRAY4493, canonical_pins
+
+_TERMINAL_SEAL_PROFILES = (XARRAY4493, FLASK5063, SYMPY14308)
+_TERMINAL_SEAL_AUTHORITY = object()
+_XARRAY_TERMINAL_SEALED = object()
 
 
 def _profile(lease, pins):
@@ -86,6 +92,9 @@ def _read(directory,pins):
     path=directory/'lease.json'
     if not has_single_regular_file_link(path) or path.stat().st_size>65536:raise ValueError('invalid_lease')
     value=json.loads(path.read_text(encoding='utf-8'));rows=value.get('containers')
+    if 'schema_version' in value or 'material_transport' in value:
+        from .native_xarray4493.material_volume import validate_transport
+        if pins is not XARRAY4493 or not validate_transport(value):raise ValueError('invalid_material_transport_schema')
     if (value.get('task_id')!=pins.task_id or value.get('image')!=pins.image
             or ordinary(value.get('directory',''),pins=pins)!=directory
             or not re.fullmatch('[a-f0-9]{32}',value.get('owner',''))
@@ -106,11 +115,108 @@ def _read(directory,pins):
                 or (row.get('id') is not None and (type(row.get('created_at')) is not str or not 1<=len(row['created_at'])<=128))):
             raise ValueError('invalid_lease')
     if len(set(names))!=len(names) or len(set(ids))!=len(ids):raise ValueError('invalid_lease')
+    if 'terminal_seal' in value:
+        expected=_terminal_seal_record(value)
+        record=value['terminal_seal']
+        if (not any(pins is profile for profile in _TERMINAL_SEAL_PROFILES)
+                or type(record) is not dict or record!=expected
+                or set(record)!=set(expected) or any(type(record[k]) is not type(v) for k,v in expected.items())
+                or value['closed'] is not True or value['cleanup_complete'] is not True
+                or value['creation_unknown'] or value['creation_in_flight']
+                or any(row['removed'] is not True for row in rows)):
+            raise ValueError('invalid_terminal_seal')
     return value
+
+
+def _terminal_seal_record(lease):
+    rows=json.dumps(lease['containers'],sort_keys=True,separators=(',',':')).encode()
+    record={'version':1,'owner':lease['owner'],'cleanup_deadline':lease['cleanup_deadline'],
+            'containers_sha256':hashlib.sha256(rows).hexdigest()}
+    if 'material_transport' in lease:
+        record.update(version=2,material_transport_sha256=hashlib.sha256(json.dumps(
+            lease['material_transport'],sort_keys=True,separators=(',',':')).encode()).hexdigest())
+    return record
+
+
+def seal_terminal(lease,*,pins,cleanup_deadline,token):
+    """Seal an active reviewed owner's cleanup before graph END; never renew execution.
+
+    Only this operation creates the code-owned in-memory authority token. A loaded
+    journal or ordinary cleanup boolean cannot make a live owner's finally skip cleanup.
+    """
+    if not any(pins is profile for profile in _TERMINAL_SEAL_PROFILES):
+        raise ValueError('terminal_seal_profile_required')
+    _profile(lease,pins)
+    if (type(token) is not object or lease.get('_pins') is not pins or lease.get('_active') is not True
+            or lease.get('_deadlines')!=(lease.get('deadline'),lease.get('cleanup_deadline'))
+            or cleanup_deadline!=lease['_deadlines'][1]):
+        raise ValueError(f'original_active_{pins.key}_owner_required')
+    if lease.get('_terminal_seal_authority') is _TERMINAL_SEAL_AUTHORITY or lease.get('_terminal_seal_token') is not None:
+        if not terminal_owner_is_sealed(lease,pins=pins,token=token):
+            raise ValueError('terminal_seal_identity_changed')
+        return dict(lease['_terminal_seal_report'])
+    if time.monotonic()>=cleanup_deadline:
+        raise ValueError('original_cleanup_deadline_exhausted')
+    report=_cleanup(lease,cleanup_deadline,pins,final=True)
+    if report['status']!='CLEANED' or report['cleanup_complete'] is not True:
+        return report
+    lease['terminal_seal']=_terminal_seal_record(lease)
+    try:_persist(lease,pins)
+    except BaseException:
+        lease.pop('terminal_seal',None)
+        raise
+    lease['_terminal_seal_report']=dict(report)
+    lease['_terminal_seal_record']=dict(lease['terminal_seal'])
+    lease['_terminal_seal_deadlines']=lease['_deadlines']
+    lease['_terminal_seal_token']=token
+    lease['_terminal_seal_authority']=_TERMINAL_SEAL_AUTHORITY
+    return report
+
+
+def terminal_owner_is_sealed(lease,*,pins,token=None):
+    """Check the code-owned terminal seal, not a loaded journal's ordinary cleanup bool."""
+    containers=lease.get('containers')
+    return (any(pins is profile for profile in _TERMINAL_SEAL_PROFILES)
+        and lease.get('_pins') is pins
+        and lease.get('_terminal_seal_authority') is _TERMINAL_SEAL_AUTHORITY
+        and type(lease.get('_terminal_seal_token')) is object
+        and (token is None or lease.get('_terminal_seal_token') is token)
+        and type(containers) is list
+        and lease.get('terminal_seal')==_terminal_seal_record(lease)
+        and lease.get('terminal_seal')==lease.get('_terminal_seal_record')
+        and lease.get('_deadlines')==lease.get('_terminal_seal_deadlines')
+        and lease.get('_deadlines')==(lease.get('deadline'),lease.get('cleanup_deadline'))
+        and lease.get('closed') is True and lease.get('cleanup_complete') is True
+        and lease.get('creation_unknown') is False and lease.get('creation_in_flight') is False
+        and all(row.get('removed') is True for row in containers))
+
+
+def seal_xarray4493(lease):
+    """Seal this active owner's cleanup before graph END; never renew execution.
+
+    Only this operation creates the in-memory token. A loaded journal or ordinary
+    cleanup boolean cannot make a live owner's finally skip its cleanup.
+    """
+    _profile(lease,XARRAY4493)
+    if (lease.get('_pins') is not XARRAY4493 or lease.get('_active') is not True
+            or lease.get('_deadlines')!=(lease.get('deadline'),lease.get('cleanup_deadline'))):
+        raise ValueError('original_active_xarray_owner_required')
+    return seal_terminal(lease,pins=XARRAY4493,cleanup_deadline=lease['_deadlines'][1],token=_XARRAY_TERMINAL_SEALED)
+
+
+def xarray4493_owner_is_sealed(lease):
+    """Check the code-owned seal, not a loaded journal's ordinary cleanup bool."""
+    return terminal_owner_is_sealed(lease,pins=XARRAY4493,token=_XARRAY_TERMINAL_SEALED)
 
 
 def begin_container(lease,name,inputs,image_id,*,pins):
     _profile(lease,pins)
+    if 'material_transport' in lease:
+        from .native_xarray4493.material_volume import validate_transport
+        if (pins is not XARRAY4493 or not validate_transport(lease)
+                or lease['material_transport']['phase']!='READY'
+                or any(not row['removed'] for row in lease['containers'])):
+            raise ValueError('ready_materials_and_serial_guest_required')
     if (not lease.get('_active') or lease.get('_pins') is not pins or lease['closed'] or lease['creation_unknown'] or lease['creation_in_flight']
             or lease.get('_deadlines')!=(lease['deadline'],lease['cleanup_deadline'])
             or time.monotonic()>=lease['deadline'] or len(lease['containers'])>=4
@@ -164,10 +270,18 @@ def _cleanup(lease,deadline,pins,*,final=True):
             if docker('container','ls','--all','--filter','id='+row['id'],'--format','{{.ID}}').strip():
                 raise ValueError('removal_not_confirmed')
             row['removed']=True;report['removed'].append(row['id'])
-        if not report['issues']:report.update(status='CLEANED',cleanup_complete=True)
+        if not report['issues']:
+            report['case_cleanup_complete']=True
+            if 'material_transport' in lease:
+                from .native_xarray4493.material_volume import cleanup_material_volume
+                if final:cleanup_material_volume(lease,deadline=deadline)
+                else:report['material_volume_retained']=True
+            if not report.get('material_volume_retained'):report.update(status='CLEANED',cleanup_complete=True)
+            else:report['status']='RETAINED'
     except Exception as error:report['issues'].append(str(error)[:120] if isinstance(error,ValueError) else type(error).__name__)
     # Cleanup may later succeed, but it cannot restore an owner's spent authority.
-    lease.update(closed=lease['closed'] or final or not report['cleanup_complete'],cleanup_complete=report['cleanup_complete'])
+    failed=not report['cleanup_complete'] and not report.get('material_volume_retained')
+    lease.update(closed=lease['closed'] or final or failed,cleanup_complete=report['cleanup_complete'])
     if lease['creation_in_flight']:lease['creation_unknown']=True
     _persist(lease,pins)
     return report
@@ -177,6 +291,9 @@ def cleanup(lease,*,pins,final=False,deadline=None):
     """Clean confirmed case resources while the caller still holds the owner lock."""
     _profile(lease,pins)
     if not lease.get('_active') or lease.get('_pins') is not pins:raise ValueError(f'live_{pins.key}_owner_required')
+    if any(pins is profile for profile in _TERMINAL_SEAL_PROFILES) and lease.get('_terminal_seal_authority') is _TERMINAL_SEAL_AUTHORITY:
+        if not terminal_owner_is_sealed(lease,pins=pins):raise ValueError('terminal_seal_identity_changed')
+        return dict(lease['_terminal_seal_report'])
     end=lease['_deadlines'][1]
     return _cleanup(lease,min(end,deadline) if deadline is not None else end,pins,final=final)
 
@@ -202,7 +319,17 @@ def lease_owner(directory,*,pins,timeout_seconds=300,execution_deadline=None):
         _persist(lease,pins)
         try:yield lease
         finally:
-            try:_cleanup(lease,lease['_deadlines'][1],pins)
+            fault=sys.exc_info()
+            sealed_profile=any(pins is profile for profile in _TERMINAL_SEAL_PROFILES)
+            try:
+                if sealed_profile and lease.get('_terminal_seal_authority') is _TERMINAL_SEAL_AUTHORITY:
+                    if not terminal_owner_is_sealed(lease,pins=pins):raise ValueError('terminal_seal_identity_changed')
+                else:
+                    _cleanup(lease,lease['_deadlines'][1],pins)
+            except BaseException as cleanup_error:
+                if sealed_profile and fault[0] is not None:
+                    raise fault[1].with_traceback(fault[2]) from cleanup_error
+                raise
             finally:lease['_active']=False
 
 

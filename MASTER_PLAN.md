@@ -1,9 +1,10 @@
-# 当前源码快照
+# Public Optimization Plan Summary (v3.0 / R5)
 
-来源私有源码提交 `e67a2cbf91b8c814d64aa272d59dfe82ba3ae0fb`。本快照提供可校验编辑、有限验证修复、预算/轨迹/SQLite记录及固定原生执行接口。
+This source-only public snapshot corresponds to private source commit df533d9c54f724c440e2c6026bd68b12c86b8ac3 (R5 completed: generalized closed-profile native terminal resource sealing across Xarray4493/Flask5063/SymPy14308, unit test and CI contract coverage for Flask5063/SymPy14308/Xarray archive/Windows empty Git env compatibility, unused dependency and dead-code cleanup, and documentation alignment).
 
-新增Xarray只读材料校验/归档、原生runner接线和guest可写工作树。只读卷和266源码物化已做Linux非root实际探针；当前Xarray完整原图/SQLite与硬退出恢复仍未通过资格验收，不能当成新增核心闭环或真实解题成绩。独立研究材料、原题/参考补丁、原始运行记录和凭据不公开。
+Upcoming public milestones:
+- R6: Declarative NoTLS native profile consolidation and remaining task graph integration.
+- R7: Core Coding Agent solve-rate experiments (observation masking, multi-round localization, bounded S1 edit self-correction, optional bounded F2P feedback repair).
+- R8: Remaining real-model evaluation slots and independent Windows lab isolation recovery (deferred).
 
-原固定20题账本仍为4已用/16未用，仅3题真实模型调用、19请求、0解决；既有记录12作者环境/4核心图，没有用组件测试增加分子。Windows guest隔离恢复仍需独立实验环境，普通CI不替代。
-
-当前源码的远端CI与发行须以本快照提交的真实结果为准，不沿用旧提交成绩。本地支持门：`uv sync --locked`、`uv run --locked python -m tests.test_s5d2_ci_contract --suite unittest`、同命令`--suite pytest`、`uv run --locked python -m compileall -q agent tests`。
+This snapshot excludes private research logs, benchmark oracle artifacts, raw runtime directories, and credentials.
