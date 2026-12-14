@@ -1,26 +1,26 @@
 # 支持范围与验证状态
 
-## 当前有效状态（2026-12-13/14，截至 `6d88e43`）
+## 当前有效状态（2026-12-14，R5 基线 `df533d9`／公开 `2c0d545`）
 
 20/20 作者环境校准完成，16/16 未用槽完成本地三组候选执行控制。7/20 已打通生产原图/SQLite 闭环（Requests 3362、Flask 4045、Pytest 9359、Seaborn 3010、Xarray 4493、Flask 5063、SymPy 14308），其余 11 题待接持久所有者/原图/SQLite，Django 15252 与 SymPy 18835 待受控 `ERROR` 基线准入。
 
-`cc3b8bd` 离线 wheel 冒烟（208 资源）通过；公开双平台 CI 通过记录对应历史提交 `83be0de`，暂缓的 `00d3dc73`（383 文件）待用户决定。原 4 元 20 题账本保持 4 槽已占（仅 3 题实际模型调用/19 请求/0 解决、峰值保守估算 0.098730 元）、16 槽未用；本阶段无新增付费模型请求。Windows 专项隔离恢复继续后置，不阻塞 Linux 路线。详见[本地续接验收](../research/continuation_20261212/LOCAL_CONTINUATION.md)与[长期总优化方案](../MASTER_PLAN.md)。以下保留历史快照、已有证据与未承诺范围。
+R5 清理与验证已完成（去除顶层图单实例硬编码并统一 `xarray4493`/`flask5063`/`sympy14308` 终态资源封口；补齐 `test_native_flask5063`、`test_native_sympy14308`、`test_native_xarray4493_archive` 与 `test_windows_env_compat` 并入 CI 白名单；删除死代码 `helpers/tools.py` 并移除 4 项闲置依赖 `gitingest`/`diff-match-patch`/`thefuzz`/`fuzzysearch`）。本地全量支持选择（1,226 项）在 `unittest`/`pytest` 均 1,205 通过/21 跳过/0 失败；脱敏公开快照 [`2c0d545`](https://github.com/bbandcc/swe-agent-core/commit/2c0d54569a6578601f7be808630f7c856b386cc0) 已通过 GitHub Actions 双平台托管 CI [`49314852481`](https://github.com/bbandcc/swe-agent-core/actions/runs/49314852481)（`ubuntu-latest` pytest 1,125 通过/101 跳过，`windows-latest` pytest 1,146 通过/80 跳过，均收集 1,226 项、0 失败；原始双平台日志已归档于本地 `research/continuation_20261214/ci-49314852481/`）。原 4 元 20 题账本保持 4 槽已占（仅 3 题实际模型调用/19 请求/0 解决、峰值保守估算 0.098730 元）、16 槽未用；本阶段无新增付费模型请求。Windows 专项隔离恢复继续后置，不阻塞 Linux 路线。逐题实测见本地私有归档 `research/continuation_20261212/LOCAL_CONTINUATION.md`，后续路线见[长期总优化方案](../MASTER_PLAN.md)。以下保留历史快照、已有证据与未承诺范围。
 
 ## 最新准确源码交付（2026-12-02）
 
-4ee9e8f／公开3d2773d修复XFAIL/XPASS说明与既有病例别名的误判，66关联及41独立接口检查通过；自身CI46788927951双平台1047项pytest选择成功，172资源fresh独立发行与五类原图Mock通过。11作者环境/4核心图，原账本4槽已占、仅3题实际模型/19请求、16槽未用；其余9环境校准与Windows专项恢复仍未完成。本轮无新增付费模型请求。见[本轮记录](../research/expansion-20261113/CONTINUATION_20261202.md)。以下保留历史快照。
+4ee9e8f／公开3d2773d修复XFAIL/XPASS说明与既有病例别名的误判，66关联及41独立接口检查通过；自身CI46788927951双平台1047项pytest选择成功，172资源fresh独立发行与五类原图Mock通过。11作者环境/4核心图，原账本4槽已占、仅3题实际模型/19请求、16槽未用；其余9环境校准与Windows专项恢复仍未完成。本轮无新增付费模型请求。见本地历史归档 `research/expansion-20261113/CONTINUATION_20261202.md`。以下保留历史快照。
 
 ## 当前有效状态（2026-12-01）
 
-4个具体原图/SQLite闭环、11个作者校准环境。输入窗口修复准确源码913e4cd／公开dacd0b7自身CI两端成功：Windows pytest1002通过/34跳过，Ubuntu982通过/54跳过，均收集1036项；172资源独立非editable本地发行及五类原图Mock均通过。新研究脚本不借用此前CI。详见[本次准确源码交付](../research/expansion-20261113/INPUT_WINDOW_DELIVERY_20261201.md)。
+4个具体原图/SQLite闭环、11个作者校准环境。输入窗口修复准确源码913e4cd／公开dacd0b7自身CI两端成功：Windows pytest1002通过/34跳过，Ubuntu982通过/54跳过，均收集1036项；172资源独立非editable本地发行及五类原图Mock均通过。新研究脚本不借用此前CI。详见本地历史归档 `research/expansion-20261113/INPUT_WINDOW_DELIVERY_20261201.md`。
 
 新增Seaborn父shim READY后、GO前容器死亡控制，流程failed/verification_error、无回执、不重放，两次精确清理通过。daemon创建不明、断电/磁盘及Windows隔离恢复仍待验证。原账本4槽占用/16未用，只有3题实际模型/19provider请求、峰值保守估算0.098730元（非账单）；Seaborn本地拒绝0派发，已用槽不重开。Xarray4493完整1853项三控制与独立逐项审计、Sphinx7975真实tox完整8项三控制已通过，不计新模型成绩；剩9个作者环境及16个未用真实任务槽继续准入。下方状态为历史快照。
 
 ## 当前有效状态（2026-11-30）
 
-最新0539621组合预算源码自身CI46419304827双平台1009项及161资源独立发行、四类原图回归已通过；下一候选Seaborn3010，Sphinx仍核对Tox／预处理。准确证据见[当前记录](../research/expansion-20261113/CONTINUATION_20261130.md)。10作者校准／3核心图／17真实未用槽、原财务记录及Windows后置保持。
+最新0539621组合预算源码自身CI46419304827双平台1009项及161资源独立发行、四类原图回归已通过；下一候选Seaborn3010，Sphinx仍核对Tox／预处理。准确证据见本地历史归档 `research/expansion-20261113/CONTINUATION_20261130.md`。10作者校准／3核心图／17真实未用槽、原财务记录及Windows后置保持。
 
-续接：Sphinx8435第十作者校准17项三控制／来源／清理通过；余10环境校准与17真实槽待完成。f34拒绝诊断自身1007项CI与161资源发行通过；后续97618dd组合预算修复55通过／1能力跳过及保存输入零派发前后验证通过，自身新CI／发行／图回归待验，不沿用f34成绩。详见[当前证据](../research/expansion-20261113/CONTINUATION_20261130.md)。
+续接：Sphinx8435第十作者校准17项三控制／来源／清理通过；余10环境校准与17真实槽待完成。f34拒绝诊断自身1007项CI与161资源发行通过；后续97618dd组合预算修复55通过／1能力跳过及保存输入零派发前后验证通过，自身新CI／发行／图回归待验，不沿用f34成绩。详见本地历史归档 `research/expansion-20261113/CONTINUATION_20261130.md`。
 
 Pytest9359原生候选、持久容器／期限、具体runner、原图／SQLite与中断独立清理已完成。准确源码1e14ced／公开b36a2c8自身CI46380757502成功：pytest各1004项，Ubuntu963通过／41跳过、Windows983通过／21跳过；161资源独立非editable发行通过。当前源码Pytest6SDK默认、8SDK多文件和Requests6／Flask8真实Docker回归均通过，均为Mock控制，不是模型成绩。
 
@@ -28,7 +28,7 @@ Pytest9359原生候选、持久容器／期限、具体runner、原图／SQLite�
 
 20镜像／预检、10作者校准、3具体候选／原图。Sphinx7975完整8项作者三控制通过，不等于模型或候选准入。其余10环境校准、剩17题真实评测和更广故障矩阵尚未完成。Windows guest安装后置，旧六入口拒绝，普通Windows CI不替代隔离恢复。
 
-准确证据及后续见[当前工作记录](../research/expansion-20261113/CONTINUATION_20261130.md)。下方能力与历史材料按各自边界解释；上述准确源码验收不覆盖未来实现。
+准确证据及后续见本地历史归档 `research/expansion-20261113/CONTINUATION_20261130.md`。下方能力与历史材料按各自边界解释；上述准确源码验收不覆盖未来实现。
 
 ## 已实现
 
@@ -70,7 +70,7 @@ Pytest9359原生候选、持久容器／期限、具体runner、原图／SQLite�
 
 固定SymPy实例的首个真实协作式试点为0/1解决：五个实际请求后，第六个计划提取请求累计18,070字节，超过原16,384字节上限而在本地拒绝；无候选补丁，未进入baseline/post。峰值价保守核算0.023350元、请求预留0.573440元，用量已知且清理完成。这不是供应商账单，也不与前述算法任务混为同一分母。
 
-后续代码将研究读取收窄到同一目标文件，并保留原guard；离线回放和作者Mock不能当作真实模型复测。随后在用户新增1元/一次授权下，clean源码`665d12b`的独立复测为1/1解决（8请求、峰值保守估算0.049174元、严格1项F2P/21项P2P、audit/cleanup通过），原0/1失败保留且不合并cohort，详见[复测报告](../research/cooperative-20261113/RETEST_REPORT.md)。两次单次费用授权均已使用，再次收费运行需要新的明确授权。
+后续代码将研究读取收窄到同一目标文件，并保留原guard；离线回放和作者Mock不能当作真实模型复测。随后在用户新增1元/一次授权下，clean源码`665d12b`的独立复测为1/1解决（8请求、峰值保守估算0.049174元、严格1项F2P/21项P2P、audit/cleanup通过），原0/1失败保留且不合并cohort，详见本地历史归档 `research/cooperative-20261113/RETEST_REPORT.md`。两次单次费用授权均已使用，再次收费运行需要新的明确授权。
 
 ## 开发验收
 

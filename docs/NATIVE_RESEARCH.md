@@ -1,8 +1,8 @@
 # 原生候选研究边界
 
-2026-12-13/14 当前范围（截至 `6d88e43`）：Requests 3362、Flask 4045、Pytest 9359、Seaborn 3010、Xarray 4493、Flask 5063、SymPy 14308 共 7 个具体原生生产执行器已分别接通原图/SQLite；每题均受各自封闭材料、argv、owner 和候选合同限制，不接受任意 repo/argv/`trusted` 开关。下一步将按 [MASTER_PLAN.md](../MASTER_PLAN.md) v3.0 R6 收敛为声明式配置 + 共享执行器，并继续推进剩余 13 题接入；最新逐题实测、中断回收与离线 wheel 验收见[本地续接验收](../research/continuation_20261212/LOCAL_CONTINUATION.md)。
+2026-12-14 当前范围（私有基线 `df533d9`／公开快照 `2c0d545`）：Requests 3362、Flask 4045、Pytest 9359、Seaborn 3010、Xarray 4493、Flask 5063、SymPy 14308 共 7 个具体原生生产执行器已分别接通原图/SQLite，其中 Xarray 4493、Flask 5063、SymPy 14308 已统一接入封闭 profile 图终态资源封口（`REVIEWED_NATIVE_SEAL_PROFILES` / `seal_terminal`）；每题均受各自封闭材料、argv、owner 和候选合同限制，不接受任意 repo/argv/`trusted` 开关。对应公开快照 `2c0d545` 已通过 GitHub Actions 双平台托管 CI [`49314852481`](https://github.com/bbandcc/swe-agent-core/actions/runs/49314852481)。下一步将按 [MASTER_PLAN.md](../MASTER_PLAN.md) v3.0 R6 收敛为声明式配置 + 共享执行器，并继续推进剩余 13 题接入；逐题实测、中断回收与离线 wheel 验收见本地私有归档 `research/continuation_20261212/LOCAL_CONTINUATION.md`。
 
-2026-12-01 历史快照：Requests3362、Flask4045、Pytest9359、Seaborn3010四个具体类型已分别接通原图/SQLite；每个均受自己的固定材料、argv、owner和候选合同限制。输入窗口修复准确源码913e4cd／公开dacd0b7自身五类Mock、双平台CI与172资源独立发行已通过，另补真实pre-GO容器死亡控制，见[本次交付](../research/expansion-20261113/INPUT_WINDOW_DELIVERY_20261201.md)。后续研究脚本不借用该CI；下方“两执行器”为初始版本记录，不能推断任意任务准入。
+2026-12-01 历史快照：Requests3362、Flask4045、Pytest9359、Seaborn3010四个具体类型已分别接通原图/SQLite；每个均受自己的固定材料、argv、owner和候选合同限制。输入窗口修复准确源码913e4cd／公开dacd0b7自身五类Mock、双平台CI与172资源独立发行已通过，另补真实pre-GO容器死亡控制，见本地历史归档 `research/expansion-20261113/INPUT_WINDOW_DELIVERY_20261201.md`。后续研究脚本不借用该CI；下方“两执行器”为初始版本记录，不能推断任意任务准入。
 
 两个具体原生执行器通过`native_graph_factory`复用原Architect→Developer、S1事务、S2有限repair和SQLite。仅支持分别审定的Requests3362历史配方与Flask4045固定双wheel配方；准入只接受两个精确具体类型，不接受任意repo/argv/trusted开关。Windows AppContainer撤销状态保持。
 

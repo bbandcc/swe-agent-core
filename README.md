@@ -5,14 +5,14 @@ An engineering evolution of [`langtalks/swe-agent`](https://github.com/langtalks
 ![Python](https://img.shields.io/badge/python-3.12-blue) ![License](https://img.shields.io/badge/license-MIT-green)
 
 - **Current status & validation**: [docs/STATUS.md](docs/STATUS.md) · [MASTER_PLAN.md](MASTER_PLAN.md)
-- **Local continuation & native evidence**: [research/continuation_20261212/LOCAL_CONTINUATION.md](research/continuation_20261212/LOCAL_CONTINUATION.md)
+- **Local continuation & native evidence**: `research/continuation_20261212/LOCAL_CONTINUATION.md` (local private research archive; summary in [docs/STATUS.md](docs/STATUS.md))
 - **Engineering rules & contribution gates**: [AGENTS.md](AGENTS.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ---
 
 ## Current Executable Support Boundary
 
-Current support and validation details live in [docs/STATUS.md](docs/STATUS.md). The repository ships core refusal contracts, working-copy reads, versioned search cursors, and the deterministic S1 editor demo (`uv run --locked python -m scripts.demo_s1_editor`, documented in [S1_DETERMINISTIC_DEMO.md](S1_DETERMINISTIC_DEMO.md)).
+Current support and validation details live in [docs/STATUS.md](docs/STATUS.md). The repository ships core refusal contracts, working-copy reads, versioned search cursors, and the deterministic S1 editor demo (`uv run --locked python -m scripts.demo_s1_editor`, implemented in [scripts/demo_s1_editor.py](scripts/demo_s1_editor.py) and tested in [tests/editing/test_s1_demo.py](tests/editing/test_s1_demo.py)).
 
 - **Windows AppContainer withdrawal**: Windows AppContainer execution is withdrawn: both low-level entries and the task/frozen/fuzzysearch/forbiddenfruit preparation entries refuse before their exclusive preparation, ACL, or spawn. Historical native success and downstream pipeline tests remain in source but are excluded from the supported test entry. The A3 hardlink/DACL FAIL remains historical evidence, not a resolved defect.
 - **Host verification admission**: Host verification requires author-reviewed inputs for every baseline/post, repair, spec, and resumed dispatch. Trusted argv, explicit runner injection, and a previous approved revision do not authorize unknown repository/model code. No-check editing remains `UNVERIFIED`. Reviewed fixture/harness execution is not a sandbox and does not demonstrate real-model or benchmark success.
@@ -93,7 +93,7 @@ No API key or external repository is required. The demo exercises real `Workspac
 uv run --locked python -m scripts.demo_s1_editor
 ```
 
-See [S1_DETERMINISTIC_DEMO.md](S1_DETERMINISTIC_DEMO.md) for the exact scenarios and evidence contract.
+See [scripts/demo_s1_editor.py](scripts/demo_s1_editor.py) and [tests/editing/test_s1_demo.py](tests/editing/test_s1_demo.py) for the exact scenarios and evidence contract.
 
 ### 3. Configure Environment & Run the Durable Runtime
 
@@ -184,11 +184,11 @@ Different cohorts, prompts, and budgets are never merged into a single denominat
 
 | Cohort / Control | Scope & Conditions | Observed Result | Cost / Budget Notes | Source Artifact |
 | :--- | :--- | :--- | :--- | :--- |
-| **S1 Deterministic Demo** | 4 fixed UTF-8 scenarios, zero LLM calls | 4/4 scenarios verified + cleanup confirmed | 0 model requests | [S1_DETERMINISTIC_DEMO.md](S1_DETERMINISTIC_DEMO.md) |
+| **S1 Deterministic Demo** | 4 fixed UTF-8 scenarios, zero LLM calls | 4/4 scenarios verified + cleanup confirmed | 0 model requests | [scripts/demo_s1_editor.py](scripts/demo_s1_editor.py) · [tests/editing/test_s1_demo.py](tests/editing/test_s1_demo.py) |
 | **Custom Integer-JSON Pilot (3×3)** | DeepSeek Flash, 3 fixed tasks × 3 runs, fixed Docker image + separate observer | **7/9 resolved** (2 failures hit 8-request cap; preserved) | 71 API requests; CNY 0.333800 peak-price conservative estimate (not a billing invoice) | [docs/evaluation.json](docs/evaluation.json) |
 | **Custom Function Tasks (3×1)** | DeepSeek Flash, 3 single-file algorithm tasks, fresh credential cohort | **3/3 resolved** (prior auth-stopped cohort with 1 `UNKNOWN` row preserved) | 23 API requests; CNY 0.117052 estimate; cumulative reservation CNY 2.752512 < CNY 3 cap | [docs/evaluation-functions.json](docs/evaluation-functions.json) |
 | **SymPy 20590 Cooperative Pilot** | Fixed single-file collaborative study (`sympy/core/_print_helpers.py`) | Initial real run: **0/1** (local 16,384 B request guard refusal after 5 requests); separate narrowed-view retest tracked independently | Initial run: CNY 0.023350 conservative estimate | [docs/STATUS.md](docs/STATUS.md) · [docs/SWEBENCH.md](docs/SWEBENCH.md) |
-| **20-Task Native SWE-bench Calibration & Ledger** | 20 pinned Linux Docker images + author calibration; 16 unused slots passed local 3-candidate controls; 7/20 wired to production graph + SQLite Mock + fault cleanup | **Real model ledger**: 4/20 slots used (3 actual model tasks, **0/3 resolved**), **16/20 unused** | 19 provider requests; CNY 0.098730 peak-price conservative estimate (within CNY 4 ledger) | [docs/STATUS.md](docs/STATUS.md) · [LOCAL_CONTINUATION.md](research/continuation_20261212/LOCAL_CONTINUATION.md) |
+| **20-Task Native SWE-bench Calibration & Ledger** | 20 pinned Linux Docker images + author calibration; 16 unused slots passed local 3-candidate controls; 7/20 wired to production graph + SQLite Mock + fault cleanup | **Real model ledger**: 4/20 slots used (3 actual model tasks, **0/3 resolved**), **16/20 unused** | 19 provider requests; CNY 0.098730 peak-price conservative estimate (within CNY 4 ledger) | [docs/STATUS.md](docs/STATUS.md) (`research/continuation_20261212/LOCAL_CONTINUATION.md` in local archive) |
 
 > **What is NOT claimed**: Passing deterministic unit tests, Mock graph controls, author environment calibrations, or small custom algorithm tasks does **not** prove general SWE-bench performance, hostile multi-tenant sandboxing, or Windows AppContainer recovery.
 

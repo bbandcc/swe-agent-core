@@ -1,6 +1,6 @@
 # Public Optimization Plan Summary (v3.0 / R5)
 
-This source-only public snapshot corresponds to private source commit df533d9c54f724c440e2c6026bd68b12c86b8ac3 (R5 completed: generalized closed-profile native terminal resource sealing across Xarray4493/Flask5063/SymPy14308, unit test and CI contract coverage for Flask5063/SymPy14308/Xarray archive/Windows empty Git env compatibility, unused dependency and dead-code cleanup, and documentation alignment).
+This source-only public snapshot corresponds to private source commit `f0007dbd03d28a20e25c8997b24435cf8eeefd20` (R5 completed and verified by dual-platform hosted CI run `49314852481` on prior snapshot `2c0d545`; this update removes all out-of-snapshot private relative links from public docs and records the verified dual-platform CI results).
 
 Upcoming public milestones:
 - R6: Declarative NoTLS native profile consolidation and remaining task graph integration.
