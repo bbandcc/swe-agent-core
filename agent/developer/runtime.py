@@ -43,6 +43,8 @@ class DeveloperRuntime:
     research_atomic_task: Callable[[RunnableInput], Any]
     propose_existing_file_edit: Callable[[RunnableInput], str]
     propose_new_file: Callable[[RunnableInput], str]
+    local_retry_limit: int = 0
+    last_n_observations: int | None = None
 
 
 @lru_cache(maxsize=1)

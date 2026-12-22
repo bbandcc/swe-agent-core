@@ -4,6 +4,7 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import json
+from hashlib import sha256
 from typing import Any
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
@@ -31,7 +32,7 @@ class _ToolResult:
     metadata: dict[str, Any]
 
 
-def render_tool_messages(messages: Sequence[AnyMessage]) -> list[AnyMessage]:
+def render_tool_messages(messages: Sequence[AnyMessage], *, last_n_observations: int | None = None) -> list[AnyMessage]:
     """Render complete, ID-paired tool exchanges as safe model context.
 
     The input is never reordered in durable state.  Rendering first indexes all
@@ -39,6 +40,17 @@ def render_tool_messages(messages: Sequence[AnyMessage]) -> list[AnyMessage]:
     ``tool_call_id``.  Ambiguous exchanges remain visible as explicit errors;
     no result is silently attached to a different call.
     """
+
+    if last_n_observations is not None and (
+        type(last_n_observations) is not int or last_n_observations < 0
+    ):
+        raise ValueError("Expected a non-negative observation window")
+    rounds = [i for i, m in enumerate(messages) if _is_ai_with_tool_calls(m)]
+    cutoff = 0
+    if last_n_observations == 0:
+        cutoff = len(messages)
+    elif last_n_observations and len(rounds) > last_n_observations:
+        cutoff = rounds[-last_n_observations]
 
     calls: list[_ToolCall] = []
     calls_by_id: dict[str, list[_ToolCall]] = defaultdict(list)
@@ -48,7 +60,7 @@ def render_tool_messages(messages: Sequence[AnyMessage]) -> list[AnyMessage]:
     for message_order, message in enumerate(messages):
         if _is_ai_with_tool_calls(message):
             for raw_call in message.tool_calls:
-                call = _tool_call_from_raw(len(calls), raw_call)
+                call = _tool_call_from_raw(message_order, raw_call)
                 calls.append(call)
                 if call.call_id is not None:
                     calls_by_id[call.call_id].append(call)
@@ -65,6 +77,14 @@ def render_tool_messages(messages: Sequence[AnyMessage]) -> list[AnyMessage]:
         if call_id not in calls_by_id:
             unknown_results.extend(results)
             del results_by_id[call_id]
+
+    if cutoff:
+        for key, group in results_by_id.items():
+            owners = calls_by_id[key]
+            if any(owner.order < cutoff for owner in owners):
+                args = owners[0].args if len(owners) == 1 else None
+                results_by_id[key] = [_masked(r, args) for r in group]
+        unknown_results = [_masked(r, None) if r.order < cutoff else r for r in unknown_results]
 
     rendered: list[AnyMessage] = []
     call_index = 0
@@ -91,6 +111,16 @@ def render_tool_messages(messages: Sequence[AnyMessage]) -> list[AnyMessage]:
             HumanMessage(content=_render_unknown_result(result))
         )
     return rendered
+
+
+def _masked(result: _ToolResult, args: Any) -> _ToolResult:
+    text = _stable_text(result.content)
+    path = result.metadata.get("path") or (
+        args.get("path", args.get("file_path")) if isinstance(args, Mapping) else None
+    )
+    digest = sha256(text.encode("utf-8", errors="surrogatepass")).hexdigest()
+    summary = f"[MASKED] path={_stable_text(path)} sha256={digest} lines={len(text.splitlines())}"
+    return _ToolResult(result.order, result.call_id, result.name, summary, result.metadata)
 
 
 def _is_ai_with_tool_calls(message: AnyMessage) -> bool:

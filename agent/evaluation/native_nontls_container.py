@@ -13,19 +13,20 @@ import time
 import uuid
 
 from agent.evaluation.repository_observer import tree_fingerprint
-from agent.evaluation.native_nontls_profile import FLASK4045, FLASK5063, PYTEST9359, SEABORN3010, SYMPY14308, XARRAY4493, canonical_pins
+from agent.evaluation import native_xarray4094 as pandas144
+from agent.evaluation.native_nontls_profile import FLASK4045, XARRAY4493, canonical_pins
 
 LIMIT=12*1024*1024
 
 
-def expected_container(value,inputs,owner,local_id,*,pins,materials_root=None,material_volume=None):
-    """Exact fixed profile, including the sole read-only candidate mount."""
+def expected_container(value,inputs,owner,local_id,*,pins,materials_root=None,material_volume=None,pandas_root=None):
+    """Exact fixed profile, including the profile-specific read-only mounts."""
     canonical_pins(pins)
     IMAGE,LABEL,PYTHON=pins.image,pins.label,pins.python
     try:
         h,c,m=value['HostConfig'],value['Config'],value['Mounts']
         fields={'NetworkMode':'none','ReadonlyRootfs':True,'Privileged':False,'PidMode':'',
-            'IpcMode':'private','PidsLimit':64,'Memory':pins.memory_bytes,'MemorySwap':pins.memory_bytes,
+            'IpcMode':'private','PidsLimit':pins.pids_limit,'Memory':pins.memory_bytes,'MemorySwap':pins.memory_bytes,
             'NanoCpus':1000000000,'Tmpfs':dict([pins.tmpfs_spec.split(':',1)])}
         mounts={'/trusted':inputs.resolve()}
         if material_volume is not None:
@@ -36,7 +37,14 @@ def expected_container(value,inputs,owner,local_id,*,pins,materials_root=None,ma
                     or not materials_root.is_dir() or materials_root.resolve()!=materials_root):return False
             mounts['/materials']=materials_root
         elif materials_root is not None:return False
+        if pandas_root is not None:
+            pandas144.pandas_bind(pins, pandas_root)
+            if inputs.resolve().is_relative_to(pandas_root) or pandas_root.is_relative_to(inputs.resolve()):
+                return False
+            mounts[pandas144.TARGET]=pandas_root
         actual={row['Destination']:row for row in m}
+        if pandas_root is not None and 'noexec' in actual[pandas144.TARGET].get('Mode','').split(','):
+            return False
         if material_volume is not None:
             from .native_xarray4493.material_volume_contract import matches_reader_mounts
             mounts_ok=matches_reader_mounts(value,inputs.resolve(),material_volume,owner)
@@ -57,9 +65,11 @@ def expected_container(value,inputs,owner,local_id,*,pins,materials_root=None,ma
     except (KeyError,TypeError,AttributeError,OSError,ValueError):return False
 
 
-def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
+def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None,pandas_root=None):
     """No replay: a durable intent precedes create; GO never renews the deadline."""
     canonical_pins(pins)
+    if pandas_root is not None:
+        pandas144.pandas_bind(pins, pandas_root)
     if pins is not FLASK4045 and execution_deadline is None:
         raise ValueError(f'{pins.key}_execution_deadline_required')
     ownership=importlib.import_module('agent.evaluation.native_flask.ownership' if pins is FLASK4045
@@ -98,18 +108,20 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
         return value.stdout
     try:
         remaining(10)
-        material=importlib.import_module(package+('.execution' if pins is XARRAY4493 else '.candidate'))
-        type_name = ('PreparedFlaskCandidate' if pins is FLASK4045 else 'PreparedFlask5063Candidate' if pins is FLASK5063
-            else 'PreparedPytestCandidate' if pins is PYTEST9359 else 'PreparedSeabornCandidate' if pins is SEABORN3010
-            else 'PreparedSympy14308Candidate' if pins is SYMPY14308
-            else 'PreparedXarrayExecution')
-        prepared_type = getattr(material, type_name)
+        material=importlib.import_module(pins.material_module or (package+'.candidate'))
+        prepared_type = getattr(material, pins.prepared_type_name)
         def validate_candidate_inputs(value):
             if pins is FLASK4045:material.validate_candidate_inputs(value)
             else:material.validate_candidate_inputs(value,execution_deadline=deadline)
         if type(prepared) is not prepared_type:raise ValueError(f'public_prepared_{pins.key}_candidate_required')
         if pins is XARRAY4493 and (execution_deadline!=prepared.execution_deadline or lease['deadline']!=prepared.execution_deadline):
             raise ValueError('original_xarray4493_deadline_not_extensible')
+        pandas_mount=None
+        if pandas_root is not None:
+            if prepared.profile_key != pins.key:
+                raise ValueError('pandas_profile_mismatch')
+            pandas_mount=pandas144.verify_projection(pins,pandas_root)
+            result['pandas144_tree_sha256']=pandas144.TREE_SHA256
         validate_candidate_inputs(prepared);remaining(10)
         materials_root=ownership.ordinary(prepared.materials,**owner_kwargs) if pins is XARRAY4493 else None
         directory=ownership.ordinary(prepared.directory,**owner_kwargs)
@@ -140,7 +152,7 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
         if (IMAGE not in local['RepoDigests'] or local['Os']!='linux' or local['Architecture']!='amd64'
                 or not re.fullmatch('sha256:[a-f0-9]{64}',local['Id'])):raise ValueError('fixed_image_identity')
         token=uuid.uuid4().hex;name=pins.name_prefix+uuid.uuid4().hex
-        gate_wait=120 if pins is XARRAY4493 else 30
+        gate_wait=pins.gate_wait_seconds
         shim=("import os,select,sys\nprint('READY:"+token+"',flush=True)\n"
             f"if not select.select([sys.stdin],[],[],{gate_wait})[0]:raise RuntimeError('gate timeout')\n"
             "if sys.stdin.readline()!='GO:"+token+"\\n':raise RuntimeError('gate denied')\n"
@@ -156,10 +168,12 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
             extra_mount=['--mount',f"type=volume,source={volume['Name']},target=/materials,readonly,volume-nocopy"]
         elif pins is XARRAY4493:
             extra_mount=['--mount',f'type=bind,source={materials_root},target=/materials,readonly']
-        memory='1g' if pins is XARRAY4493 else '512m'
+        elif pandas_mount is not None:
+            extra_mount=['--mount',pandas_mount]
+        memory=pins.memory_flag
         response=docker('create','--interactive','--pull','never','--name',name,'--label',LABEL+'='+lease['owner'],
             '--network','none','--read-only','--user','65534:65534','--cap-drop','ALL',
-            '--security-opt','no-new-privileges','--pids-limit','64','--memory',memory,
+            '--security-opt','no-new-privileges','--pids-limit',str(pins.pids_limit),'--memory',memory,
             '--memory-swap',memory,'--cpus','1','--log-driver','none','--workdir','/',
             '--tmpfs',pins.tmpfs_spec,'--mount',
             f'type=bind,source={inputs},target=/trusted,readonly',*extra_mount,
@@ -171,6 +185,7 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
         (directory/'inspection.json').write_bytes(inspected)
         if not expected_container(value,inputs,lease['owner'],local['Id'],pins=pins,
                 materials_root=materials_root if volume is None else None,
+                **({'pandas_root':pandas_root} if pandas_root is not None else {}),
                 **({'material_volume':volume} if volume is not None else {})):
             raise ValueError('parent_isolation_changed')
         remaining(10)
@@ -190,12 +205,15 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
             thread=threading.Thread(target=drain,args=(stream,output[index],index==0),daemon=True)
             thread.start();readers.append(thread)
         if ready.get(timeout=remaining(12))!=('READY:'+token+'\n').encode():raise ValueError('wrong_parent_ready')
-        validate_status=importlib.import_module(package+'.runtime').validate_status
+        validate_status=importlib.import_module(pins.runtime_module or (package+'.runtime')).validate_status
         facts={}
         for key,path in (('status','/proc/1/status'),('cmdline','/proc/1/cmdline')):
             data=docker('exec',cid,'/bin/cat',path,limit=4)
             if len(data)>8192:raise ValueError('parent_status_read_failed')
             facts[key]=data.decode()
+        if pandas_root is not None:
+            pandas144.verify_mountinfo(docker('exec',cid,'/bin/cat','/proc/1/mountinfo',limit=4))
+            facts['pandas144_mount_verified']=True
         (directory/'parent-facts.json').write_text(json.dumps(facts),encoding='utf-8')
         validate_candidate_inputs(prepared)
         if (not validate_status(facts['status']) or facts['cmdline'].split('\0')!=[PYTHON,'-I','-S','-B','/trusted/shim.py','']
@@ -204,6 +222,8 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
             importlib.import_module(package+'.materials').validate_materials(materials_root,execution_deadline=deadline,strict_layout=True)
             if volume is not None and ready_material_volume(lease,execution_deadline=deadline)!=volume:
                 raise ValueError('material_volume_changed_before_go')
+        if pandas_root is not None:
+            pandas144.verify_projection(pins,pandas_root)
         remaining(10);result['parent_gate_passed']=True
         process.stdin.write(('GO:'+token+'\n').encode());process.stdin.flush();process.stdin.close()
         result['gate_released']=True
@@ -213,7 +233,7 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
         guest=json.loads(bytes(output[0]).split(b'\n',1)[1])
         (directory/'guest-result.json').write_text(json.dumps(guest),encoding='utf-8')
         if pins is not FLASK4045:
-            importlib.import_module(package+'.result').validate_guest(prepared,guest,execution_deadline=deadline)
+            importlib.import_module(pins.result_module or (package+'.result')).validate_guest(prepared,guest,execution_deadline=deadline)
         if (guest.get('phase')!='completed' or guest.get('candidate_import_verified') is not True
                 or guest.get('cleanup_children') is not True or guest.get('source_unchanged') is not True
                 or guest.get('candidate_sha256')!=prepared.candidate_sha256
@@ -224,6 +244,8 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None):
             importlib.import_module(package+'.materials').validate_materials(materials_root,execution_deadline=deadline,strict_layout=True)
             if volume is not None and ready_material_volume(lease,execution_deadline=deadline)!=volume:
                 raise ValueError('material_volume_changed_after_guest')
+        if pandas_root is not None:
+            pandas144.verify_projection(pins,pandas_root)
         remaining(10)
         result.update(status='OBSERVED',candidate_import_verified=True,phase=guest['phase'],tests_exit_code=guest['exit_code'])
     except Exception as error:

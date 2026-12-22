@@ -9,6 +9,7 @@ def repository_graph_factory(runner, identity, event_sink, runtimes):
         raise ValueError('Concrete repository dependencies required')
 
     def factory(config, run_id, saver, clock):
+        from agent.runtime.graph_policy import bind_graph_runtimes
         from agent.architect.graph import create_architect_workflow
         from agent.developer.graph import create_developer_workflow
         from agent.graph import create_workflow_graph
@@ -27,9 +28,13 @@ def repository_graph_factory(runner, identity, event_sink, runtimes):
             task_id=identity.task_id, secret_filter=secrets, clock=clock)
         common = dict(research_tools=list(runtimes.tools), budget_boundary=boundary,
             secret_filter=secrets, event_recorder=recorder, access_policy=config.access_policy)
+        architect, developer = bind_graph_runtimes(
+            config, runtimes.architect, runtimes.developer,
+        )
         return create_workflow_graph(
-            architect=create_architect_workflow(runtimes.architect, **common),
-            developer=create_developer_workflow(runtimes.developer, **common),
+            architect=create_architect_workflow(architect, **common),
+            developer=create_developer_workflow(developer, **common),
+            repair_policy=config.repair_policy,
             verification_specs=config.verification_specs, verification_runner=runner,
             workspace_root=config.workspace_root, runtime_root=config.runtime_root,
             durable_runtime=True, clock=clock, secret_filter=secrets, event_recorder=recorder,

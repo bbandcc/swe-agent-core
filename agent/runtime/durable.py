@@ -44,6 +44,7 @@ from agent.runtime.revision import (
     WorkspaceRevision,
     detect_workspace_revision,
 )
+from agent.runtime.graph_policy import bind_graph_runtimes
 from agent.runtime.semantics import semantic_config_digest
 from agent.runtime.secrets import KnownSecretFilter, SENSITIVE_DATA_MESSAGE
 from agent.runtime.trajectory import (
@@ -58,7 +59,7 @@ from agent.runtime.trajectory import (
     RunEvent,
     write_run_record,
 )
-from agent.verification import AcceptanceResult
+from agent.verification import AcceptanceResult, RepairPolicy
 from agent.verification import VerificationRunner
 from agent.workspace import WorkspaceRootError, workspace_root_scope
 
@@ -179,6 +180,7 @@ class DurableRunResult:
     record_ref: str | None = None
     audit_incomplete: bool = False
     audit_error_code: str | None = None
+    repair_policy: RepairPolicy = RepairPolicy.REGRESSION_ONLY
 
     @property
     def summary(self) -> RunSummary:
@@ -675,6 +677,7 @@ def _run(
             base_result = DurableRunResult(
                 status,
                 state=result,
+                repair_policy=config.repair_policy,
                 preflight=preflight,
                 run_id=request.identity.run_id,
             )
@@ -774,7 +777,8 @@ def create_durable_workflow(
         if event_sink is not None
         else None
     )
-    architect = create_architect_workflow(
+    architect_runtime, developer_runtime = bind_graph_runtimes(
+        config,
         durable_architect_runtime(
             config.model,
             config.model_max_output_tokens,
@@ -782,12 +786,6 @@ def create_durable_workflow(
             model_request_timeout_seconds=config.model_request_timeout_seconds,
             model_retry_policy=config.model_retry_policy,
         ),
-        budget_boundary=boundary,
-        secret_filter=secret_filter,
-        event_recorder=event_recorder,
-        access_policy=config.access_policy,
-    )
-    developer = create_developer_workflow(
         durable_developer_runtime(
             config.model,
             config.model_max_output_tokens,
@@ -798,6 +796,16 @@ def create_durable_workflow(
             secret_filter=secret_filter,
             access_policy=config.access_policy,
         ),
+    )
+    architect = create_architect_workflow(
+        architect_runtime,
+        budget_boundary=boundary,
+        secret_filter=secret_filter,
+        event_recorder=event_recorder,
+        access_policy=config.access_policy,
+    )
+    developer = create_developer_workflow(
+        developer_runtime,
         budget_boundary=boundary,
         secret_filter=secret_filter,
         event_recorder=event_recorder,
@@ -821,6 +829,7 @@ def create_durable_workflow(
         event_recorder=event_recorder,
         access_policy=config.access_policy,
         verification_recovery_policy=config.verification_recovery_policy,
+        repair_policy=config.repair_policy,
         repair_scope_policy=config.repair_scope_policy,
     ).compile(checkpointer=saver).with_config({"tags": ["agent-durable-v1"]})
 
@@ -898,7 +907,7 @@ def _finish_audit(
             workflow_outcome=_state_value(result.state, "outcome"),
             verification_status=_state_value(result.state, "verification_status"),
             error_code=terminal_code,
-            budget=_budget_record(result.state),
+            budget=_budget_record(result.state, config.repair_policy),
             started_at=started_at,
             finished_at=finished_at,
             last_event_sequence=getattr(sink, "last_sequence", append.sequence),
@@ -976,13 +985,14 @@ def _state_value(state: Mapping[str, Any] | None, key: str) -> str | None:
     return value.value if isinstance(value, Enum) else (str(value) if value is not None else None)
 
 
-def _budget_record(state: Mapping[str, Any] | None) -> dict[str, Any] | None:
+def _budget_record(state: Mapping[str, Any] | None, policy: RepairPolicy) -> dict[str, Any] | None:
     if not isinstance(state, Mapping):
         return None
     budget = state.get("budget")
     if budget is None:
         return None
     return {
+        **({"repair_policy": policy.value} if policy is not RepairPolicy.REGRESSION_ONLY else {}),
         "max_steps": getattr(budget, "max_steps", None),
         "steps_used": getattr(budget, "steps_used", None),
         "max_cost_microusd": getattr(budget, "max_cost_microusd", None),

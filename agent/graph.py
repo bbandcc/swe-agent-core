@@ -19,6 +19,7 @@ from agent.verification import (
     VerificationRecoveryPolicy,
     VerificationRunner,
     VerificationSpec,
+    RepairPolicy,
     RepairScopePolicy,
     VerificationSummary,
     VerificationStatus,
@@ -41,6 +42,7 @@ from agent.runtime.trajectory import EventRecorder
 class AgentState(DurableBudgetState):
     run_identity: RunIdentity | None = None
     run_config_digest: str | None = None
+    applied_repair_policy: str | None = None
     agent_revision: AgentCodeRevision | None = None
     implementation_research_scratchpad: Annotated[
         list[AnyMessage], add_messages
@@ -153,6 +155,7 @@ def create_workflow_graph(
     verification_recovery_policy: VerificationRecoveryPolicy = (
         VerificationRecoveryPolicy.STOP_ON_UNKNOWN
     ),
+    repair_policy: RepairPolicy = RepairPolicy.REGRESSION_ONLY,
     repair_scope_policy: RepairScopePolicy = RepairScopePolicy.LAST_FILE,
     reviewed_inputs: ReviewedVerificationInputs | None = None,
 ):
@@ -165,6 +168,7 @@ def create_workflow_graph(
         clock=clock,
         secret_filter=secret_filter,
         recovery_policy=verification_recovery_policy,
+        repair_policy=repair_policy,
         repair_scope_policy=repair_scope_policy,
         reviewed_inputs=reviewed_inputs,
     )
@@ -195,7 +199,11 @@ def create_workflow_graph(
         return verification.route_after_post(state)
 
     def finalize_outcome(state: AgentState) -> dict[str, Any]:
-        return {**verification.finalize_outcome(state),**verification.finalize_resources()}
+        return {
+            **verification.finalize_outcome(state),
+            **verification.finalize_resources(),
+            "applied_repair_policy": RepairPolicy(repair_policy).value,
+        }
 
     def route_after_runtime_node(state: AgentState) -> str:
         return "fail" if state.runtime_error_code is not None else "continue"

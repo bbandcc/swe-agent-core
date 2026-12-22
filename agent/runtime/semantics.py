@@ -8,6 +8,7 @@ from decimal import Decimal
 from typing import Any
 
 from agent.runtime.config import RunConfig
+from agent.verification.contracts import RepairPolicy
 
 # Version 7 binds durable committed-edit evidence, repair scope, and
 # stagnation history to checkpoint identity. A checkpoint from an earlier
@@ -38,7 +39,18 @@ def _semantic_config_payload(config: RunConfig) -> dict[str, Any]:
             ),
             "source": config.pricing.source,
         }
+    # Omit defaults to preserve existing v7 checkpoint identities byte for byte.
+    options = {}
+    if config.last_n_observations is not None:
+        options["last_n_observations"] = config.last_n_observations
+    if config.local_retry_limit:
+        options["local_retry_limit"] = config.local_retry_limit
+    if config.research_round_limit is not None:
+        options["research_round_limit"] = config.research_round_limit
+    if config.repair_policy is not RepairPolicy.REGRESSION_ONLY:
+        options["repair_policy"] = config.repair_policy.value
     return {
+        **options,
         "schema_version": SEMANTIC_CONFIG_SCHEMA_VERSION,
         "model": {
             "provider": config.model.provider,

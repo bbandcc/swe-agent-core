@@ -242,3 +242,4 @@ research/xarray4493_profile/volume_probe/evidence/** -text -whitespace
 research/continuation_20261210/environment/evidence/** -text -whitespace
 tests/test_s5d2_ci_contract.py -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
 tests/evaluation/test_native_deadline.py -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+research/continuation_20261214/ci-49314852481/** -text -whitespace

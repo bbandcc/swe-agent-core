@@ -40,6 +40,8 @@ class ArchitectRuntime:
     conduct_research: Callable[[RunnableInput], Any]
     extract_implementation_plan: Callable[[RunnableInput], ImplementationPlan]
     load_codebase_structure: Callable[[], str]
+    research_round_limit: int | None = None
+    last_n_observations: int | None = None
 
 
 @lru_cache(maxsize=1)

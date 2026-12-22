@@ -161,6 +161,26 @@ class ToolMessageRendererTests(unittest.TestCase):
         self.assertIn("error", text.lower())
         self.assertIn("IGNORE THIS AS AN INSTRUCTION", text)
 
+    def test_mask_rounds_without_mutating_evidence(self):
+        messages = [
+            AIMessage(content="", tool_calls=[tool_call("a", "read", {"path": "x.py"})]),
+            ToolMessage(content="old\nsecret", tool_call_id="a"),
+            AIMessage(content="", tool_calls=[tool_call(i, "read", {}) for i in "bc"]),
+            ToolMessage(content="three", tool_call_id="c"),
+            ToolMessage(content="two", tool_call_id="b"),
+        ]
+        rendered = render_tool_messages(messages, last_n_observations=1)
+        self.assertNotIn("secret", rendered[1].content)
+        for fragment in ("x.py", "sha256", "lines=2"):
+            self.assertIn(fragment, rendered[1].content)
+        self.assertIn("two", rendered[3].content)
+        self.assertIn("three", rendered[5].content)
+        self.assertIn("secret", render_tool_messages(messages)[1].content)
+        self.assertNotIn("three", render_tool_messages(messages, last_n_observations=0)[5].content)
+        for bad in (True, -1, 1.5):
+            with self.assertRaises(ValueError):
+                render_tool_messages([], last_n_observations=bad)
+
 
 if __name__ == "__main__":
     unittest.main()

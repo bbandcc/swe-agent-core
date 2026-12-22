@@ -8,10 +8,15 @@ import json
 import re
 
 from agent.evaluation.attempt_receipts import bind_attempt_receipts
-from agent.evaluation.native_result import NativeAttemptResult, grade_native_attempts
+from agent.evaluation.native_result import (
+    NativeAttemptResult, NativeBaselineErrorPolicy, grade_native_attempts,
+)
 from agent.evaluation.native_task_spec import NativeTaskSpec
 from agent.outcome import WorkflowOutcome
+from agent.runtime.budget import BudgetSnapshot, CallKind, CallStatus
 from agent.runtime.durable import DurableRunStatus
+from agent.verification.contracts import RepairPolicy
+from agent.verification.workflow import verification_failure_signature
 from agent.runtime.trajectory import RunRecord
 from agent.verification.contracts import VerificationCheckStatus, VerificationStatus
 from agent.verification.evaluation import AcceptanceResult, classify_verification, evaluate_acceptance
@@ -34,10 +39,41 @@ class NativeReceiptAudit:
     bindings: tuple[NativeBoundReceipt, ...] = ()
 
 
+def _feedback_history(state, record, intermediate):
+    """Recheck the checkpoint's graph-owned repair evidence against original reports."""
+    budget = state.get('budget')
+    audit = record.budget
+    if (type(budget) is not BudgetSnapshot or not audit
+            or state.get('run_config_digest') != record.run_config_digest
+            or budget.active or budget.has_unknown_outcome
+            or budget.deadline_at != audit.get('deadline_at')
+            or budget.cost_unknown is not audit.get('cost_unknown')
+            or budget.steps_used > budget.max_steps
+            or budget.max_steps != audit.get('max_steps')
+            or budget.steps_used != audit.get('steps_used')
+            or budget.max_cost_microusd != audit.get('max_cost_microusd')
+            or budget.cost_microusd != audit.get('cost_microusd')
+            or (budget.max_cost_microusd is not None and (
+                budget.cost_unknown or budget.cost_microusd > budget.max_cost_microusd))
+            or sum(r.kind is CallKind.MODEL and r.status is CallStatus.COMPLETED
+                   for r in budget.reservations) < len(intermediate) + 1):
+        return False
+    signatures = tuple(verification_failure_signature((s,)) for s in intermediate)
+    patches = state.get('repair_patch_digests', ())
+    if (signatures != state.get('repair_failure_signatures', ())
+            or type(patches) is not tuple or len(patches) != len(signatures)
+            or any(type(p) is not str or not re.fullmatch('[a-f0-9]{64}', p) for p in patches)):
+        return False
+    return all(signature and (index == 0 or signature != signatures[index-1]
+               or patches[index] != patches[index-1])
+               for index, signature in enumerate(signatures))
+
+
 def bind_native_receipts(result, *, spec, runtime_root, configured_runtime_root,
                          generation_root, receipts, native_attempts, source_reader,
                          receipt_prefix, case_mapping, expected_image,
-                         expected_environment_sha256) -> NativeReceiptAudit:
+                         expected_environment_sha256,
+                         baseline_error_policy: NativeBaselineErrorPolicy | None = None) -> NativeReceiptAudit:
     """Require agreement of native data, original summaries, RunRecord and source.
 
     The caller supplies original checkpoint state and independently obtained pins.
@@ -49,7 +85,9 @@ def bind_native_receipts(result, *, spec, runtime_root, configured_runtime_root,
                 or not 2 <= len(native_attempts) <= 4
                 or any(type(a) is not NativeAttemptResult for a in native_attempts)
                 or type(expected_environment_sha256) is not str
-                or not re.fullmatch('[a-f0-9]{64}',expected_environment_sha256)):
+                or not re.fullmatch('[a-f0-9]{64}',expected_environment_sha256)
+                or (baseline_error_policy is not None
+                    and type(baseline_error_policy) is not NativeBaselineErrorPolicy)):
             return NativeReceiptAudit(False,('native_audit_inputs_invalid',))
         roster = spec.fail_to_pass+spec.pass_to_pass
         if (type(case_mapping) is not tuple or len(case_mapping)!=len(roster)
@@ -75,6 +113,12 @@ def bind_native_receipts(result, *, spec, runtime_root, configured_runtime_root,
                 or record_path.path.stat().st_size>256*1024):
             return NativeReceiptAudit(False,('original_record_unavailable',))
         record = RunRecord.from_dict(json.loads(record_path.path.read_text(encoding='utf-8')))
+        policy = result.repair_policy
+        default = RepairPolicy.REGRESSION_ONLY.value
+        if (type(policy) is not RepairPolicy
+                or state.get('applied_repair_policy', default) != policy.value
+                or (record.budget or {}).get('repair_policy', default) != policy.value):
+            return NativeReceiptAudit(False, ('repair_policy_mismatch',))
         if (record.workflow_outcome!=state['outcome'].value
                 or record.verification_status!=state['verification_status'].value
                 or record.error_code is not None or result.error_code is not None):
@@ -112,13 +156,24 @@ def bind_native_receipts(result, *, spec, runtime_root, configured_runtime_root,
             evidence.append(native)
             summaries.append(summary)
         baseline, post = (summaries[0],), (summaries[-1],)
-        if any(classify_verification(baseline,(summary,)) is not VerificationStatus.REGRESSION
-               for summary in summaries[1:-1]):
-            return NativeReceiptAudit(False,('illegal_repair_transition',))
+        feedback = policy is RepairPolicy.BOUNDED_F2P_FEEDBACK
+        if feedback and not _feedback_history(state, record, summaries[1:-1]):
+            return NativeReceiptAudit(False, ('repair_history_invalid',))
+        for summary in summaries[1:-1]:
+            status = classify_verification(baseline, (summary,))
+            if status is VerificationStatus.REGRESSION:
+                continue
+            if (not feedback or status not in (VerificationStatus.PRE_EXISTING_FAILURE,
+                                               VerificationStatus.IMPROVED)
+                    or not any(summary.report.case_map[mapping[c]].status.value == 'fail'
+                               and baseline[0].report.case_map[mapping[c]].status.value == 'fail'
+                               for c in spec.fail_to_pass)):
+                return NativeReceiptAudit(False, ('illegal_repair_transition',))
         if (classify_verification(baseline,post) is not state['verification_status']
                 or not evaluate_acceptance(baseline,post).accepted):
             return NativeReceiptAudit(False,('original_acceptance_policy_mismatch',))
-        grade = grade_native_attempts(spec,tuple(evidence))
+        grade = grade_native_attempts(spec, tuple(evidence), repair_policy=policy,
+                                      baseline_error_policy=baseline_error_policy)
         return NativeReceiptAudit(grade.resolved,grade.issues,tuple(bindings))
     except (OSError,ValueError,TypeError,KeyError,AttributeError):
         return NativeReceiptAudit(False,('original_audit_binding_invalid',))

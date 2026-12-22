@@ -77,6 +77,18 @@ def create_architect_workflow(
 ):
     validate_round_limit(research_round_limit)
     runtime = runtime or default_architect_runtime()
+    # Trusted runtime allocation overrides the native factory's one-round default.
+    if runtime.research_round_limit is not None:
+        validate_round_limit(runtime.research_round_limit)
+        if runtime.research_round_limit > 4:
+            raise ValueError("Runtime research allocation must be in 1..4")
+        if research_round_limit not in (None, 1, runtime.research_round_limit):
+            raise ValueError("Conflicting research round limits")
+        research_round_limit = runtime.research_round_limit
+
+    def render_observations(messages):
+        return render_tool_messages(messages, last_n_observations=runtime.last_n_observations)
+
     tools = list(
         codemap_tools + search_tools if research_tools is None else research_tools
     )
@@ -99,7 +111,7 @@ def create_architect_workflow(
     ) -> dict[str, Any]:
         values = {
                 "implementation_research_scratchpad": (
-                    render_tool_messages(state.implementation_research_scratchpad)
+                    render_observations(state.implementation_research_scratchpad)
                 ),
                 "codebase_structure": runtime.load_codebase_structure(),
             }
@@ -133,7 +145,7 @@ def create_architect_workflow(
     ) -> dict[str, Any]:
         values = {
                 "implementation_research_scratchpad": (
-                    render_tool_messages(state.implementation_research_scratchpad)
+                    render_observations(state.implementation_research_scratchpad)
                 )
             }
         values, deadline_update = prepare_model_values(state, values)
@@ -163,7 +175,7 @@ def create_architect_workflow(
     def conduct_research(state: SoftwareArchitectState) -> dict[str, Any]:
         values = {
                 "implementation_research_scratchpad": (
-                    render_tool_messages(state.implementation_research_scratchpad)
+                    render_observations(state.implementation_research_scratchpad)
                 ),
                 "codebase_structure": runtime.load_codebase_structure(),
             }
@@ -188,7 +200,7 @@ def create_architect_workflow(
         state: SoftwareArchitectState,
     ) -> dict[str, Any]:
         values = {
-                "research_findings": render_tool_messages(
+                "research_findings": render_observations(
                     state.implementation_research_scratchpad
                 ),
                 "codebase_structure": runtime.load_codebase_structure(),
@@ -212,12 +224,12 @@ def create_architect_workflow(
     def request_values(state: SoftwareArchitectState, name: str) -> dict[str, Any]:
         if name == "extract_implementation_plan":
             return {
-                "research_findings": render_tool_messages(
+                "research_findings": render_observations(
                     state.implementation_research_scratchpad
                 ),
             }
         return {
-            "scratchpad": render_tool_messages(
+            "scratchpad": render_observations(
                 state.implementation_research_scratchpad
             ),
             "research_next_step": state.research_next_step,

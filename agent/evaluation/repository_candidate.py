@@ -17,7 +17,7 @@ import stat
 import uuid
 
 from agent.workspace import (
-    WorkspaceAccessPolicy, WorkspacePathResolver,
+    WorkspaceAccessPolicy,
     canonical_workspace_relative_path, has_single_regular_file_link,
 )
 
@@ -90,8 +90,14 @@ def _hash(data: bytes) -> str:
 
 def _root(path: Path, *, existing: bool = True) -> Path:
     path = Path(path).absolute()
-    for part in (path, *path.parents):
-        if part.is_symlink() or (hasattr(part, "is_junction") and part.is_junction()):
+    for part in (*reversed(path.parents), path):
+        try:
+            info = part.lstat()
+        except FileNotFoundError:
+            if existing:
+                raise _Rejected("missing_root")
+            continue  # A publication destination may not exist yet.
+        if _is_link_stat(info) or part.is_junction():
             raise _Rejected("unsafe_root")
     if existing and not path.is_dir():
         raise _Rejected("missing_root")
@@ -106,13 +112,26 @@ def _identity(info):
             info.st_size, info.st_mtime_ns)
 
 
+_REPARSE_FLAG = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+
+
+def _is_link_stat(info) -> bool:
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & _REPARSE_FLAG)
+
+
 def _capture(root: Path, policy: CandidatePolicy):
     files, directories, identities, count, total = {}, [], {}, 0, 0
-    resolver = WorkspacePathResolver(root)
     access = WorkspaceAccessPolicy(hidden_paths=policy.protected_paths)
-    pending = [root]
+    root_before = root.lstat()
+    if _is_link_stat(root_before) or not stat.S_ISDIR(root_before.st_mode):
+        raise _Rejected("unsafe_root")
+    dir_checks = [(root, (root_before.st_dev, root_before.st_ino))]
+    pending = [(root, (root_before.st_dev, root_before.st_ino))]
     while pending:
-        parent = pending.pop()
+        parent, expected_dir = pending.pop()
+        pstat = parent.lstat()
+        if _is_link_stat(pstat) or not stat.S_ISDIR(pstat.st_mode) or (pstat.st_dev, pstat.st_ino) != expected_dir:
+            raise _Rejected("linked_entry")
         with os.scandir(parent) as iterator:
             for entry in iterator:
                 count += 1
@@ -121,22 +140,23 @@ def _capture(root: Path, policy: CandidatePolicy):
                 path = Path(entry.path)
                 relative = path.relative_to(root).as_posix()
                 key = canonical_workspace_relative_path(relative, allow_root=False)
-                if (key is None or key != os.path.normcase(relative).replace("\\", "/")
+                if (key is None or "\\" in relative or key != os.path.normcase(relative).replace("\\", "/")
                         or any(ord(character) < 32 or ord(character) == 127 for character in relative)):
                     raise _Rejected("unsafe_path")
                 if access.is_protected(relative):
                     raise _Rejected("protected_path")
                 info = path.lstat()
-                if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
+                if _is_link_stat(info):
                     raise _Rejected("linked_entry")
                 if stat.S_ISDIR(info.st_mode):
-                    if not resolver.resolve_directory(relative, allow_absolute=False).ok:
-                        raise _Rejected("unsafe_path")
+                    if key in files or key in identities:
+                        raise _Rejected("path_alias")
                     directories.append(relative)
                     identities[key] = _identity(info)
-                    pending.append(path)
+                    dir_checks.append((path, (info.st_dev, info.st_ino)))
+                    pending.append((path, (info.st_dev, info.st_ino)))
                     continue
-                if not has_single_regular_file_link(path) or not resolver.resolve_file(relative, allow_absolute=False).ok:
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not has_single_regular_file_link(path):
                     raise _Rejected("unsupported_file")
                 total += info.st_size
                 if total > policy.max_total_bytes:
@@ -153,6 +173,12 @@ def _capture(root: Path, policy: CandidatePolicy):
                     raise _Rejected("path_alias")
                 files[key] = (relative, data)
                 identities[key] = _identity(info)
+    if any(_is_link_stat(p.lstat()) or p.is_junction() for p in (root, *root.parents)):
+        raise _Rejected("unsafe_root")
+    for dpath, expected_dir in dir_checks:
+        dstat = dpath.lstat()
+        if _is_link_stat(dstat) or not stat.S_ISDIR(dstat.st_mode) or (dstat.st_dev, dstat.st_ino) != expected_dir:
+            raise _Rejected("source_changed")
     return files, tuple(sorted(directories)), identities
 
 

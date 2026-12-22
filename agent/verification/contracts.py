@@ -58,6 +58,11 @@ class VerificationRecoveryPolicy(str, Enum):
     RERUN_ISOLATED = "rerun_isolated"
 
 
+class RepairPolicy(str, Enum):
+    REGRESSION_ONLY = "regression_only"
+    BOUNDED_F2P_FEEDBACK = "bounded_f2p_feedback"
+
+
 class RepairScopePolicy(str, Enum):
     """Trusted boundary for files eligible in a regression repair."""
 

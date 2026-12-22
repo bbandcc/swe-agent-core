@@ -4,8 +4,9 @@ An engineering evolution of [`langtalks/swe-agent`](https://github.com/langtalks
 
 ![Python](https://img.shields.io/badge/python-3.12-blue) ![License](https://img.shields.io/badge/license-MIT-green)
 
+- **Architecture, invariants & postmortems**: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - **Current status & validation**: [docs/STATUS.md](docs/STATUS.md) · [MASTER_PLAN.md](MASTER_PLAN.md)
-- **Local continuation & native evidence**: `research/continuation_20261212/LOCAL_CONTINUATION.md` (local private research archive; summary in [docs/STATUS.md](docs/STATUS.md))
+- **Native evaluation evidence and limits**: [docs/NATIVE_RESEARCH.md](docs/NATIVE_RESEARCH.md)
 - **Engineering rules & contribution gates**: [AGENTS.md](AGENTS.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ---
@@ -28,10 +29,10 @@ The core design principle is **LLM proposes, deterministic code validates and de
 | Slice | Core Mechanism | Enforced Invariants |
 | :--- | :--- | :--- |
 | **S1: Deterministic Editing** | `WorkspaceEditor.apply(proposal) -> EditResult` and single-file transactions (`begin → stage... → commit`) | Workspace boundary resolution (`..`, absolute paths, symlinks/junctions), SHA-256 baseline precheck, unique `SEARCH/REPLACE` matching, UTF-8/line-ending preservation, explicit `NOOP` rejection, atomic single commit only after all staged proposals succeed. |
-| **S2: Verification & Bounded Repair** | External `VerificationSpec` (`argv`, `shell=False`, workspace-scoped `cwd`, finite positive timeout) | Baseline and post-edit runs execute the same checks; deterministic classification (`verified`, `improved`, `regression`, `pre_existing_failure`, `UNVERIFIED`, `execution_error`); bounded repair (max 2) on regression with stagnation tracking; `WorkflowOutcome` closes every terminal branch. |
+| **S2: Verification & Bounded Repair** | External `VerificationSpec` (`argv`, `shell=False`, workspace-scoped `cwd`, finite positive timeout); default `REGRESSION_ONLY` + opt-in `RepairPolicy.BOUNDED_F2P_FEEDBACK` | Baseline and post-edit runs execute the same checks; deterministic classification (`verified`, `improved`, `regression`, `pre_existing_failure`, `UNVERIFIED`, `execution_error`); bounded repair (max 2) with stagnation tracking; `WorkflowOutcome` closes every terminal branch. |
 | **S3: Durable Runtime & Recovery** | `RunConfig`, `semantic_config_digest`, synchronous `SqliteSaver`, `WriteIntent` reconciliation, budget ledger, trajectory & secret filter | Disjoint runtime directory; preflight start/resume validation; durable step, wall-clock deadline, and cost gates; `STOP_ON_UNKNOWN` prevents replaying uncertain external calls; known secret redaction on trajectory/artifact boundaries; checkpoints are graph durability, not cross-file transactions. |
-| **S4: Bounded Inspection** | Literal search with versioned cursors, bounded reads, tree-sitter symbol subset (Python / JS / TS / TSX), target-file working view | All model-facing read tools pass through `WorkspacePathResolver` and `WorkspaceAccessPolicy`; bounded output sizes prevent context blowup without inventing an external indexing service. |
-| **S5: Auditable Evaluation Harnesses** | Fixed-image opt-in Docker pilot, official SWE-bench row/path contracts ([docs/SWEBENCH.md](docs/SWEBENCH.md)), closed-profile native Linux runners ([docs/NATIVE_RESEARCH.md](docs/NATIVE_RESEARCH.md)) | No generic `trusted=True` switch; candidate containers carry no gold patch or credentials; strict separation between mock controls, author calibrations, custom tasks, and real SWE-bench model runs. |
+| **S4: Bounded Inspection & R7 Controls** | Literal search with versioned cursors, bounded reads, tree-sitter symbol subset (Python / JS / TS / TSX), target-file working view; opt-in `last_n_observations`, configurable `research_round_limit`, bounded single-file `local_retry_limit` | All model-facing read tools pass through `WorkspacePathResolver` and `WorkspaceAccessPolicy`; bounded output sizes and deterministic history folding preserve full event logs without extra LLM calls; S1 transaction invariants remain unchanged. |
+| **S5 / R6: Auditable Evaluation Harnesses** | Fixed-image opt-in Docker pilot, official SWE-bench row/path contracts ([docs/SWEBENCH.md](docs/SWEBENCH.md)), closed declarative native Linux profiles (`NoTlsRunnerProfile` + `GenericNoTlsNativeRunner`, [docs/NATIVE_RESEARCH.md](docs/NATIVE_RESEARCH.md)) | Closed profile allowlist with no generic `trusted=True` switch; candidate containers carry no gold patch or credentials; strict separation between mock controls, author calibrations, custom tasks, and real SWE-bench model runs. |
 
 ---
 
@@ -134,6 +135,19 @@ uv run --locked python scripts/smoke_model.py
 
 ---
 
+## R7 settings and checkpoint compatibility
+
+The durable runtime loads these options from trusted configuration. The native graph retains its one-round research default. Other built-in graphs impose no extra research round cap by default. All runs remain subject to their budgets.
+
+| Environment variable | Default | Opt-in behavior |
+| --- | --- | --- |
+| `SWE_AGENT_LAST_N_OBSERVATIONS` | Keep all | Keep the latest N tool rounds in full. Zero folds all completed rounds. |
+| `SWE_AGENT_RESEARCH_ROUND_LIMIT` | Graph default | Set a limit of 1–4 research rounds. |
+| `SWE_AGENT_LOCAL_RETRY_LIMIT` | 0 | Allow 1 or 2 local retries after a rejected edit. |
+| `SWE_AGENT_REPAIR_POLICY` | `regression_only` | `bounded_f2p_feedback` also permits evidence-backed F2P repair within the two-repair and total budget limits. |
+
+`RunConfig` binds all four settings to `semantic_config_digest`. Defaults preserve existing v7 digests. Resume rejects a changed policy even when the caller supplies a recomputed digest.
+
 ## Development & Testing Gates
 
 Run the supported locked gates locally before committing:
@@ -149,7 +163,9 @@ uv run --locked python -m tests.test_s5d2_ci_contract --suite pytest
 uv run --locked python -m compileall -q agent tests
 ```
 
-GitHub Actions executes these exact gates on Python 3.12 across Ubuntu and Windows. Platform or capability skips are reported with individual reasons and are never counted as PASS.
+Both suites select 175 targets, including the XARRAY4094 mount checks and the wheel smoke test. Run `uv run --locked python -m unittest tests.test_s5d1_installation` separately to check source inclusion, installed module origins and 11 prompt resources. Offline runs require a populated uv cache shared with the wheel test via `S5D1_UV_CACHE_DIR` or `UV_CACHE_DIR`.
+
+GitHub Actions executes the three gates above on Python 3.12 across Ubuntu and Windows. Platform or capability skips are reported with individual reasons and are never counted as PASS.
 
 ---
 
@@ -188,7 +204,7 @@ Different cohorts, prompts, and budgets are never merged into a single denominat
 | **Custom Integer-JSON Pilot (3×3)** | DeepSeek Flash, 3 fixed tasks × 3 runs, fixed Docker image + separate observer | **7/9 resolved** (2 failures hit 8-request cap; preserved) | 71 API requests; CNY 0.333800 peak-price conservative estimate (not a billing invoice) | [docs/evaluation.json](docs/evaluation.json) |
 | **Custom Function Tasks (3×1)** | DeepSeek Flash, 3 single-file algorithm tasks, fresh credential cohort | **3/3 resolved** (prior auth-stopped cohort with 1 `UNKNOWN` row preserved) | 23 API requests; CNY 0.117052 estimate; cumulative reservation CNY 2.752512 < CNY 3 cap | [docs/evaluation-functions.json](docs/evaluation-functions.json) |
 | **SymPy 20590 Cooperative Pilot** | Fixed single-file collaborative study (`sympy/core/_print_helpers.py`) | Initial real run: **0/1** (local 16,384 B request guard refusal after 5 requests); separate narrowed-view retest tracked independently | Initial run: CNY 0.023350 conservative estimate | [docs/STATUS.md](docs/STATUS.md) · [docs/SWEBENCH.md](docs/SWEBENCH.md) |
-| **20-Task Native SWE-bench Calibration & Ledger** | 20 pinned Linux Docker images + author calibration; 16 unused slots passed local 3-candidate controls; 7/20 wired to production graph + SQLite Mock + fault cleanup | **Real model ledger**: 4/20 slots used (3 actual model tasks, **0/3 resolved**), **16/20 unused** | 19 provider requests; CNY 0.098730 peak-price conservative estimate (within CNY 4 ledger) | [docs/STATUS.md](docs/STATUS.md) (`research/continuation_20261212/LOCAL_CONTINUATION.md` in local archive) |
+| **20-Task Native SWE-bench Calibration & Ledger** | 20 pinned Linux Docker images + author calibration; 16 unused slots passed local 3-candidate controls; **20/20 wired to the production graph and SQLite with task-specific cleanup** (7 prior concrete runners + 13 R6.3 declarative profiles, all 13/13 verified on local Linux Docker 29.8.2 with zero model calls) | **Real model ledger**: 4/20 slots used (3 actual model tasks, **0/3 resolved**), **16/20 unused**; R7a–R7d real-model impact remains pending controlled R8 experiments | 19 provider requests; CNY 0.098730 peak-price conservative estimate (within CNY 4 ledger; unchanged) | [docs/STATUS.md](docs/STATUS.md) · [Native evidence](docs/NATIVE_RESEARCH.md) |
 
 > **What is NOT claimed**: Passing deterministic unit tests, Mock graph controls, author environment calibrations, or small custom algorithm tasks does **not** prove general SWE-bench performance, hostile multi-tenant sandboxing, or Windows AppContainer recovery.
 

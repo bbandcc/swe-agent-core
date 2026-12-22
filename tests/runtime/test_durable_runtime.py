@@ -1368,6 +1368,24 @@ class DurableRuntimeTests(RunConfigTestCase):
             self.assertEqual(started.status, DurableRunStatus.COMPLETED)
             self.assertEqual(bypass.error_code, "run_config_mismatch")
 
+    def test_resume_rejects_changed_research_and_repair_allocation(self):
+        from agent.verification import RepairPolicy
+        with tempfile.TemporaryDirectory() as directory:
+            config = self.make_config(Path(directory), verification_specs=(), max_cost_usd=None)
+            request = self.request(config)
+            factory = CompletedFactory()
+            started = start_run(config, request, {"value": 0}, graph_factory=factory)
+            self.assertEqual(started.status, DurableRunStatus.COMPLETED)
+            for changed in (replace(config, last_n_observations=0),
+                            replace(config, local_retry_limit=2),
+                            replace(config, research_round_limit=3),
+                            replace(config, repair_policy=RepairPolicy.BOUNDED_F2P_FEEDBACK)):
+                for digest in (request.run_config_digest, semantic_config_digest(changed)):
+                    resume = ResumeRequest(request.identity, digest, request.agent_revision)
+                    result = resume_run(changed, resume, graph_factory=factory)
+                    self.assertEqual(result.status, DurableRunStatus.REJECTED)
+                    self.assertEqual(result.error_code, "run_config_mismatch")
+
     def test_current_workspace_cannot_be_bypassed_by_request_identity(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -213,6 +213,52 @@ class VerificationWorkflowTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.fixture_root = Path(directory.name)
 
+    def test_bounded_f2p_feedback(self):
+        from agent.verification import RepairPolicy
+
+        root = self.fixture_root
+        target = root / "app.py"
+        target.write_text("value = 1\n", newline="")
+        def propose(values):
+            feedback = values["verification_feedback"]
+            if feedback:
+                self.assertEqual(feedback["status"], "pre_existing_failure")
+                self.assertEqual(feedback["diagnostic_data_trust"], "untrusted")
+                return search_replace("value = 2", "value = 3")
+            return search_replace("value = 1", "value = 2")
+
+        result = fixture_graph(fixture_root=root, fixture_versions=_REVIEWED_EDIT_VERSIONS,
+            architect=lambda _: {"implementation_plan": plan()},
+            developer=developer(root, propose),
+            verification_specs=(VerificationSpec("check", ("unused",)),),
+            repair_policy=RepairPolicy.BOUNDED_F2P_FEEDBACK,
+            verification_runner=_SequenceRunner(VerificationCheckStatus.FAIL,
+                VerificationCheckStatus.FAIL, VerificationCheckStatus.PASS),
+        ).compile().invoke({})
+        self.assertEqual(result["repair_attempts"], 1)
+        self.assertEqual(result["verification_status"], VerificationStatus.IMPROVED)
+        self.assertTrue(result["acceptance"].accepted)
+        self.assertEqual(target.read_text(), "value = 3\n")
+
+    def test_f2p_feedback_stops_after_two_repairs(self):
+        from agent.verification import RepairPolicy
+
+        root = self.fixture_root
+        target = root / "app.py"
+        target.write_text("value = 1\n", newline="")
+        versions = iter(["value = 2", "value = 3", "value = 'BROKEN'"])
+        result = fixture_graph(fixture_root=root, fixture_versions=_REVIEWED_EDIT_VERSIONS,
+            architect=lambda _: {"implementation_plan": plan()},
+            developer=developer(root, lambda values: search_replace(
+                values["file_content"].strip(), next(versions))),
+            verification_specs=(VerificationSpec("check", ("unused",)),),
+            repair_policy=RepairPolicy.BOUNDED_F2P_FEEDBACK,
+            verification_runner=_SequenceRunner(*([VerificationCheckStatus.FAIL] * 4)),
+        ).compile().invoke({})
+        self.assertEqual(result["repair_attempts"], 2)
+        self.assertEqual(result["verification_status"], VerificationStatus.REPAIR_EXHAUSTED)
+        self.assertEqual(result["outcome"], WorkflowOutcome.FAILED)
+
     def test_last_file_repair_does_not_touch_earlier_committed_file(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

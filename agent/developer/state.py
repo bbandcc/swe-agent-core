@@ -71,6 +71,8 @@ class SoftwareDeveloperState(DurableBudgetState):
     current_file_content: str | None = Field(
         None, description="Current UTF-8 content supplied to the model"
     )
+    local_retries: int = Field(0, strict=True, ge=0, le=2)
+    local_error: str | None = None
     last_edit_result: EditResult | None = Field(
         None, description="Structured outcome of the most recent edit attempt"
     )

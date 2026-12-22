@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -119,3 +120,86 @@ class RepositoryObserverTests(unittest.TestCase):
         self.assertEqual(result.status.value, 'timeout', result)
         self.assertFalse((setup.root/'lease.json').exists())
         self.assertTrue(runner.cleanup())
+
+    @unittest.skipUnless(os.name == 'posix', 'Requires literal backslash filenames')
+    def test_backslash_cannot_be_reinterpreted_as_a_path_separator(self):
+        from agent.evaluation.repository_candidate import CandidatePolicy, freeze_candidate
+        from agent.evaluation.repository_observer import capture_tree
+
+        (self.root / 'G' / r'src\other.py').write_bytes(b'VALUE=1')
+        with self.assertRaisesRegex(ValueError, 'Unsafe input path'):
+            capture_tree(self.root / 'G')
+        result = freeze_candidate(self.root / 'B', self.root / 'G',
+                                  CandidatePolicy(), self.root / 'snapshot')
+        self.assertEqual(result.error_code, 'unsafe_path')
+        self.assertFalse((self.root / 'snapshot').exists())
+
+    def test_both_capture_paths_refuse_reparse_ancestor_before_resolving(self):
+        from types import SimpleNamespace
+        from agent.evaluation.repository_candidate import CandidatePolicy, freeze_candidate
+        from agent.evaluation.repository_observer import capture_tree
+
+        lstat = Path.lstat
+        def with_reparse(path):
+            info = lstat(path)
+            if path == self.root:
+                return SimpleNamespace(st_mode=info.st_mode, st_file_attributes=0x400)
+            return info
+
+        (self.root / 'G' / 'a.py').write_bytes(b'VALUE=1')
+        with patch.object(Path, 'lstat', with_reparse):
+            with self.subTest('observer'), self.assertRaisesRegex(ValueError, 'Unsafe tree root'):
+                capture_tree(self.root / 'B')
+            frozen = freeze_candidate(self.root / 'B', self.root / 'G',
+                                      CandidatePolicy(), self.root / 'snapshot')
+            self.assertEqual(frozen.error_code, 'unsafe_root')
+            self.assertFalse((self.root / 'snapshot').exists())
+
+    def test_directory_replaced_after_enumeration_cannot_supply_bytes(self):
+        from contextlib import contextmanager
+        from agent.evaluation.repository_observer import capture_tree
+
+        root = self.root / 'B'
+        child = root / 'nested'
+        child.mkdir()
+        (child / 'value').write_bytes(b'original')
+        scan = os.scandir
+
+        @contextmanager
+        def replace_after_scan(path):
+            with scan(path) as entries:
+                yield entries
+            if path == child:
+                child.rename(self.root / 'displaced')
+                child.mkdir()
+                (child / 'value').write_bytes(b'replacement')
+
+        with patch('os.scandir', replace_after_scan), self.assertRaises(ValueError):
+            capture_tree(root)
+
+    def test_capture_tree_and_fingerprint_enforce_bounded_max_entries(self):
+        from agent.evaluation.repository_observer import (
+            DEFAULT_MAX_TREE_ENTRIES,
+            MAX_TREE_ENTRIES_LIMIT,
+            capture_tree,
+        )
+        self.assertEqual(DEFAULT_MAX_TREE_ENTRIES, 4096)
+        self.assertEqual(MAX_TREE_ENTRIES_LIMIT, 8192)
+        sample = self.root / 'bounded-tree'
+        sample.mkdir()
+        for i in range(4):
+            (sample / f'f{i}.py').write_text(f'X = {i}\n', encoding='utf-8')
+        # Strictly enforces custom lower bound and succeeds at exact bound.
+        with self.assertRaisesRegex(ValueError, 'Too many input entries'):
+            capture_tree(sample, max_entries=3)
+        with self.assertRaisesRegex(ValueError, 'Too many input entries'):
+            tree_fingerprint(sample, max_entries=3)
+        files, _ = capture_tree(sample, max_entries=4)
+        self.assertEqual(len(files), 4)
+        self.assertEqual(tree_fingerprint(sample, max_entries=4), tree_fingerprint(sample, max_entries=8192))
+        # Rejects out-of-range or non-integer limits (including bool).
+        for bad_limit in (0, -1, MAX_TREE_ENTRIES_LIMIT + 1, True, False, 4096.0, '4096', None):
+            with self.subTest(bad_limit=bad_limit), self.assertRaisesRegex(ValueError, 'Invalid tree entry limit'):
+                capture_tree(sample, max_entries=bad_limit)
+            with self.subTest(bad_limit=bad_limit), self.assertRaisesRegex(ValueError, 'Invalid tree entry limit'):
+                tree_fingerprint(sample, max_entries=bad_limit)

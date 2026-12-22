@@ -112,6 +112,8 @@ def route_after_staging(state: SoftwareDeveloperState):
         or state.developer_status is DeveloperStatus.FAILED
     ):
         return END
+    if state.local_error:
+        return "retry"
     plan = state.active_implementation_plan
     if plan is None:
         return END

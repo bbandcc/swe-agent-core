@@ -79,5 +79,25 @@ class NativeObserverTests(unittest.TestCase):
             self.assertEqual(self.observe().verification.status,VerificationCheckStatus.EXECUTION_ERROR)
         self.assertFalse((self.root/'observer').exists())
 
+    def test_reviewed_baseline_error_policy_projects_baseline_error_to_junit_fail_only_on_baseline(self):
+        from agent.evaluation.native_result import REVIEWED_BASELINE_ERROR_POLICIES
+        policy = REVIEWED_BASELINE_ERROR_POLICIES['sympy__sympy-18835']
+        self.task = replace(self.task, instance_id=policy.task_id, repository='sympy/sympy',
+                            version='1.6', row_sha256=policy.row_sha256, parser_id='sympy',
+                            fail_to_pass=('test_uniq',), pass_to_pass=('test_ok',))
+        self.identity = replace(self.identity, task_id=self.task.instance_id, row_sha256=self.task.row_sha256)
+        # Baseline with ERROR is projected cleanly to JUnit FAIL when reviewed policy is supplied.
+        baseline = self.observe(log='test_uniq E\ntest_ok ok\n', exit_code=1, baseline_error_policy=policy)
+        self.assertTrue(baseline.native.valid, baseline.native.issues)
+        self.assertEqual(baseline.verification.status, VerificationCheckStatus.FAIL)
+        self.assertEqual([(c.case_id, c.status.value) for c in baseline.verification.report.cases],
+            [('test_observer::test_case[c0000]', 'fail'), ('test_observer::test_case[c0001]', 'pass')])
+        # Post with ERROR is still rejected before host pytest runs.
+        post_id = replace(self.identity, phase='post', attempt_id='2'*32, source_sha256='e'*64)
+        post = self.observe(identity=post_id, log='test_uniq E\ntest_ok ok\n', exit_code=1,
+                            baseline_error_policy=policy)
+        self.assertEqual(post.verification.status, VerificationCheckStatus.EXECUTION_ERROR)
+        self.assertFalse((self.root/'observer').exists())
+
 
 if __name__=='__main__':unittest.main()

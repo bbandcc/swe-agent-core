@@ -31,6 +31,30 @@ class Xarray4493ContainerTests(unittest.TestCase):
                 for p,target in ((inputs,'/trusted'),(materials,'/materials'))]}
         return prepared,inputs,value,image_id
 
+    def test_pandas_mount_is_exclusive_and_exact(self):
+        from agent.evaluation.native_nontls_container import expected_container as matches
+        from agent.evaluation.native_nontls_profile import CANONICAL_NOTLS_PROFILES, XARRAY4094
+        with tempfile.TemporaryDirectory() as t:
+            prepared, inputs, value, image_id = self.mount_fixture(Path(t).resolve())
+            root = prepared.materials
+            value['Mounts'][1]['Destination'] = '/trusted-pandas'
+            for pins in CANONICAL_NOTLS_PROFILES:
+                value['HostConfig'].update(Memory=pins.memory_bytes, MemorySwap=pins.memory_bytes,
+                    PidsLimit=pins.pids_limit, Tmpfs=dict([pins.tmpfs_spec.split(':', 1)]))
+                value['Config'].update(Image=pins.image, Entrypoint=[pins.python],
+                    Labels={'org.opencontainers.image.version':'22.04', pins.label:'owner'})
+                with self.subTest(profile=pins.key):
+                    self.assertEqual(matches(value, inputs, 'owner', image_id, pins=pins,
+                                             pandas_root=root), pins is XARRAY4094)
+                if pins is XARRAY4094:
+                    self.assertFalse(matches(value, inputs, 'owner', image_id, pins=pins))
+                    for field, bad in [('Propagation','shared'), ('Type','volume'), ('RW',True),
+                                       ('Source',str(inputs)), ('Destination','/materials'), ('Mode','ro,noexec')]:
+                        changed = deepcopy(value)
+                        changed['Mounts'][1][field] = bad
+                        self.assertFalse(matches(changed, inputs, 'owner', image_id, pins=pins,
+                                                 pandas_root=root), field)
+
     def test_xarray_parent_requires_gigabyte_and_two_exact_readonly_mounts(self):
         with tempfile.TemporaryDirectory() as t:
             prepared,inputs,value,image_id=self.mount_fixture(Path(t))

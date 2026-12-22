@@ -7,6 +7,15 @@ extraction may fail and is never an instruction to claim success.
 """
 
 
+def configured_round_limit(runtime, config, *, default=None):
+    """A durable runtime may repeat, but never override, the hashed allocation."""
+    requested = runtime.research_round_limit
+    validate_round_limit(requested)
+    if requested is not None and requested != config.research_round_limit:
+        raise ValueError("Architect research rounds differ from RunConfig")
+    return config.research_round_limit if config.research_round_limit is not None else default
+
+
 def validate_round_limit(limit: int | None) -> None:
     if limit is not None and (type(limit) is not int or not 1 <= limit <= 100):
         raise ValueError('Research round limit must be an integer in 1..100 or None')

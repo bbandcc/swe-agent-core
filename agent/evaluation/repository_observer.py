@@ -5,9 +5,14 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 
-from agent.workspace import WorkspaceAccessPolicy, WorkspacePathResolver, has_single_regular_file_link
+from agent.workspace import (
+    WorkspaceAccessPolicy,
+    canonical_workspace_relative_path,
+    has_single_regular_file_link,
+)
 from agent.evaluation import repository_container
 
 
@@ -19,49 +24,100 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def capture_tree(root):
+DEFAULT_MAX_TREE_ENTRIES = 4096
+MAX_TREE_ENTRIES_LIMIT = 8192
+
+
+_REPARSE_FLAG = getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0)
+
+
+def _is_link_stat(info) -> bool:
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, 'st_file_attributes', 0) & _REPARSE_FLAG)
+
+
+def _is_link_path(path: Path) -> bool:
+    return _is_link_stat(path.lstat()) or path.is_junction()
+
+
+def _file_identity(info):
+    mode = info.st_mode & ~0o111 if os.name == 'nt' and stat.S_ISREG(info.st_mode) else info.st_mode
+    return (info.st_dev, info.st_ino, mode, info.st_size, info.st_mtime_ns, info.st_nlink)
+
+
+def capture_tree(root, *, max_entries: int = DEFAULT_MAX_TREE_ENTRIES):
+    if type(max_entries) is not int or not 1 <= max_entries <= MAX_TREE_ENTRIES_LIMIT:
+        raise ValueError('Invalid tree entry limit')
     root = Path(root).absolute()
-    if not root.is_dir() or any(p.is_symlink() or p.is_junction() for p in (root, *root.parents)):
+    if not root.is_dir() or any(_is_link_path(p) for p in (*reversed(root.parents), root)):
         raise ValueError('Unsafe tree root')
-    resolver, files, directories, size = WorkspacePathResolver(root), {}, [], 0
-    entries, pending = [], [root]
+    root = root.resolve(strict=True)
+    root_before = root.lstat()
+    if _is_link_stat(root_before) or not stat.S_ISDIR(root_before.st_mode):
+        raise ValueError('Unsafe tree root')
+    access = WorkspaceAccessPolicy.default()
+    files, directories, size = {}, [], 0
+    entries, pending = [], [(root, (root_before.st_dev, root_before.st_ino))]
     while pending:
-        with os.scandir(pending.pop()) as iterator:
+        parent, expected_dir = pending.pop()
+        pstat = parent.lstat()
+        if _is_link_stat(pstat) or not stat.S_ISDIR(pstat.st_mode) or (pstat.st_dev, pstat.st_ino) != expected_dir:
+            raise ValueError('Linked input entry')
+        with os.scandir(parent) as iterator:
             for item in iterator:
-                if len(entries) >= 4096: raise ValueError('Too many input entries')
+                if len(entries) >= max_entries: raise ValueError('Too many input entries')
                 path = Path(item.path)
-                if path.is_symlink() or path.is_junction(): raise ValueError('Linked input entry')
-                entries.append(path)
-                if item.is_dir(follow_symlinks=False): pending.append(path)
+                info = path.lstat()
+                if _is_link_stat(info): raise ValueError('Linked input entry')
+                # Keep the original identity across the sorted read pass.
+                entries.append((path, _file_identity(info)))
+                if stat.S_ISDIR(info.st_mode):
+                    pending.append((path, (info.st_dev, info.st_ino)))
     entries.sort()
     aliases = set()
-    for path in entries:
+    dir_checks = [(root, (root_before.st_dev, root_before.st_ino))]
+    for path, scanned in entries:
         name = path.relative_to(root).as_posix()
-        if WorkspaceAccessPolicy.default().is_protected(name): raise ValueError('Protected input path')
-        if name.casefold() in aliases or path.is_symlink() or path.is_junction():
+        key = canonical_workspace_relative_path(name, allow_root=False)
+        if (key is None or '\\' in name or key != os.path.normcase(name).replace('\\', '/')
+                or any(ord(character) < 32 or ord(character) == 127 for character in name)):
+            raise ValueError('Unsafe input path')
+        if access.is_protected(name): raise ValueError('Protected input path')
+        if name.casefold() in aliases:
             raise ValueError('Aliased input entry')
         aliases.add(name.casefold())
-        if path.is_dir():
-            if not resolver.resolve_directory(name, allow_absolute=False).ok: raise ValueError('Unsafe directory')
+        before = path.lstat()
+        if _is_link_stat(before) or _file_identity(before) != scanned:
+            raise ValueError('Input changed after enumeration')
+        if stat.S_ISDIR(before.st_mode):
+            dir_checks.append((path, (before.st_dev, before.st_ino)))
             directories.append(name); continue
-        if not resolver.resolve_file(name, allow_absolute=False).ok or not has_single_regular_file_link(path):
+        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or not has_single_regular_file_link(path):
             raise ValueError('Unsafe input file')
-        before = path.stat()
         size += before.st_size
         if size > 64 * 1024 * 1024: raise ValueError('Input tree too large')
-        with path.open('rb') as stream: data = stream.read(before.st_size + 1)
-        after = path.stat()
-        identity = lambda s: (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_nlink)
-        if identity(before) != identity(after) or len(data) != before.st_size:
+        with path.open('rb') as stream:
+            if _file_identity(before) != _file_identity(os.fstat(stream.fileno())):
+                raise ValueError('Input changed while reading')
+            data = stream.read(before.st_size + 1)
+            if _file_identity(before) != _file_identity(os.fstat(stream.fileno())):
+                raise ValueError('Input changed while reading')
+        after = path.lstat()
+        if _file_identity(before) != _file_identity(after) or len(data) != before.st_size:
             raise ValueError('Input changed while reading')
         files[name] = data
+    if any(_is_link_path(p) for p in (root, *root.parents)):
+        raise ValueError('Unsafe tree root')
+    for dpath, expected_dir in dir_checks:
+        dstat = dpath.lstat()
+        if _is_link_stat(dstat) or not stat.S_ISDIR(dstat.st_mode) or (dstat.st_dev, dstat.st_ino) != expected_dir:
+            raise ValueError('Unsafe directory')
     manifest = [[name, digest(data), len(data)] for name, data in sorted(files.items())]
     return files, json.dumps(manifest + [(name, 'directory') for name in sorted(directories)],
                            separators=(',', ':'), ensure_ascii=False).encode()
 
 
-def tree_fingerprint(root):
-    return digest(capture_tree(root)[1])
+def tree_fingerprint(root, *, max_entries: int = DEFAULT_MAX_TREE_ENTRIES):
+    return digest(capture_tree(root, max_entries=max_entries)[1])
 
 
 @dataclass(frozen=True)

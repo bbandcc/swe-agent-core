@@ -18,8 +18,10 @@ from agent.runtime.budget import BudgetErrorCode, BudgetSnapshot
 from agent.verification.contracts import (
     VerificationAttempt,
     VerificationAttemptStatus,
+    VerificationCaseStatus,
     VerificationCheckStatus,
     VerificationRecoveryPolicy,
+    RepairPolicy,
     RepairScopePolicy,
     VerificationResult,
     VerificationSummary,
@@ -155,9 +157,11 @@ class VerificationController:
         recovery_policy: VerificationRecoveryPolicy = (
             VerificationRecoveryPolicy.STOP_ON_UNKNOWN
         ),
+        repair_policy: RepairPolicy = RepairPolicy.REGRESSION_ONLY,
         repair_scope_policy: RepairScopePolicy = RepairScopePolicy.LAST_FILE,
         reviewed_inputs: ReviewedVerificationInputs | None = None,
     ) -> None:
+        self._repair_policy = RepairPolicy(repair_policy)
         self._specs = tuple(specs)
         self._workspace_root = workspace_root
         self._runner = runner
@@ -282,35 +286,53 @@ class VerificationController:
                 "acceptance": _insufficient_acceptance(),
                 "outcome": WorkflowOutcome.FAILED,
             }
-        status = classify_verification(state.baseline_verification, results)
-        acceptance = evaluate_acceptance(state.baseline_verification, results)
-        stagnated = _repair_stagnated(
-            state, results, self._repair_scope_policy
+        return self._post_update(state, results)
+
+    def _eligible(self, status, acceptance, baseline, post) -> bool:
+        if status is VerificationStatus.REGRESSION:
+            return True
+        if self._repair_policy is not RepairPolicy.BOUNDED_F2P_FEEDBACK:
+            return False
+        from agent.evaluation.native_runner import NativeAdmission
+        if (type(self._reviewed_inputs) is NativeAdmission
+                and not self._reviewed_inputs.permits_feedback(self._runner, baseline, post)):
+            return False
+        return (
+            status in (VerificationStatus.PRE_EXISTING_FAILURE, VerificationStatus.IMPROVED)
+            and acceptance is not None
+            and acceptance.reason in (AcceptanceReason.TARGET_NOT_PASSED,
+                                      AcceptanceReason.PARTIAL_IMPROVEMENT)
+            and all(result.report and all(
+                case.status in (VerificationCaseStatus.PASS, VerificationCaseStatus.FAIL)
+                for case in result.report.cases
+            ) for result in (*baseline, *post))
         )
-        if stagnated:
-            status = VerificationStatus.REPAIR_EXHAUSTED
-        if (
-            status is VerificationStatus.REGRESSION
-            and state.developer_status is DeveloperStatus.COMPLETED
-            and not _repair_plan(
-                state.implementation_plan,
-                state.last_edit_result,
-                getattr(state, "committed_edits", ()),
-                self._repair_scope_policy,
-            ).tasks
+
+    def _post_update(self, state: _VerificationState, results) -> dict[str, Any]:
+        baseline = state.baseline_verification
+        status = classify_verification(baseline, results)
+        acceptance = evaluate_acceptance(baseline, results)
+        eligible = self._eligible(status, acceptance, baseline, results)
+        completed = state.developer_status is DeveloperStatus.COMPLETED
+        if _repair_stagnated(state, results, self._repair_scope_policy) or (
+            eligible and (
+                state.repair_attempts >= MAX_REPAIR_ATTEMPTS
+                or (completed and not _repair_plan(
+                    state.implementation_plan, state.last_edit_result,
+                    getattr(state, "committed_edits", ()), self._repair_scope_policy,
+                ).tasks)
+            )
         ):
             status = VerificationStatus.REPAIR_EXHAUSTED
-        if (
-            status is VerificationStatus.REGRESSION
-            and state.repair_attempts >= MAX_REPAIR_ATTEMPTS
-        ):
-            status = VerificationStatus.REPAIR_EXHAUSTED
+        outcome = _workflow_outcome(state.developer_status, status)
+        if eligible and completed and status is not VerificationStatus.REPAIR_EXHAUSTED:
+            outcome = WorkflowOutcome.PENDING
         return {
             "post_verification": results,
             "verification_status": status,
             "verification_message": _verification_message(status),
             "acceptance": acceptance,
-            "outcome": _workflow_outcome(state.developer_status, status),
+            "outcome": outcome,
         }
 
     def start_attempt(
@@ -440,33 +462,7 @@ class VerificationController:
                 "acceptance": _insufficient_acceptance(),
                 "outcome": WorkflowOutcome.FAILED,
             }
-        status = classify_verification(state.baseline_verification, results)
-        acceptance = evaluate_acceptance(state.baseline_verification, results)
-        if _repair_stagnated(state, results, self._repair_scope_policy):
-            status = VerificationStatus.REPAIR_EXHAUSTED
-        if (
-            status is VerificationStatus.REGRESSION
-            and state.developer_status is DeveloperStatus.COMPLETED
-            and not _repair_plan(
-                state.implementation_plan,
-                state.last_edit_result,
-                getattr(state, "committed_edits", ()),
-                self._repair_scope_policy,
-            ).tasks
-        ):
-            status = VerificationStatus.REPAIR_EXHAUSTED
-        if (
-            status is VerificationStatus.REGRESSION
-            and state.repair_attempts >= MAX_REPAIR_ATTEMPTS
-        ):
-            status = VerificationStatus.REPAIR_EXHAUSTED
-        return {
-            "post_verification": results,
-            "verification_status": status,
-            "verification_message": _verification_message(status),
-            "acceptance": acceptance,
-            "outcome": _workflow_outcome(state.developer_status, status),
-        }
+        return self._post_update(state, results)
 
     def route_after_attempt_start(
         self, state: _VerificationState, *, phase: str, spec_index: int
@@ -654,7 +650,7 @@ class VerificationController:
             ),
             "verification_feedback": {
                 "attempt": attempt,
-                "status": VerificationStatus.REGRESSION.value,
+                "status": state.verification_status.value,
                 "diagnostic_data_trust": "untrusted",
                 "baseline_results": [
                     _result_feedback(result)
@@ -682,7 +678,10 @@ class VerificationController:
 
     def route_after_post(self, state: _VerificationState) -> str:
         if (
-            state.verification_status is VerificationStatus.REGRESSION
+            self._eligible(
+                state.verification_status, state.acceptance,
+                state.baseline_verification, state.post_verification,
+            )
             and state.developer_status is DeveloperStatus.COMPLETED
             and state.repair_attempts < MAX_REPAIR_ATTEMPTS
         ):
@@ -857,7 +856,7 @@ def _verification_message(status: VerificationStatus) -> str:
             "Post-edit verification introduced a regression."
         ),
         VerificationStatus.REPAIR_EXHAUSTED: (
-            "The regression remains after two repair attempts."
+            "No further bounded repair is available."
         ),
         VerificationStatus.VERIFICATION_ERROR: (
             "Verification could not execute reliably."

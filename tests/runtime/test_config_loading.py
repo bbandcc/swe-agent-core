@@ -55,6 +55,10 @@ class RunConfigLoadingTests(RunConfigTestCase):
                     ]
                 ),
                 "SWE_AGENT_RUN_TIMEOUT_SECONDS": "600",
+                "SWE_AGENT_LAST_N_OBSERVATIONS": "0",
+                "SWE_AGENT_RESEARCH_ROUND_LIMIT": "3",
+                "SWE_AGENT_LOCAL_RETRY_LIMIT": "2",
+                "SWE_AGENT_REPAIR_POLICY": "bounded_f2p_feedback",
                 "SWE_AGENT_MAX_STEPS": "30",
                 "SWE_AGENT_MAX_COST_USD": "1.25",
                 "SWE_AGENT_HIDDEN_PATHS": json.dumps(["private"]),
@@ -73,6 +77,10 @@ class RunConfigLoadingTests(RunConfigTestCase):
             self.assertEqual(config.verification_specs[0].argv[-1], "unittest")
             self.assertEqual(config.timeout_seconds, 600)
             self.assertEqual(config.max_steps, 30)
+            self.assertEqual(config.last_n_observations, 0)
+            self.assertEqual(config.research_round_limit, 3)
+            self.assertEqual(config.local_retry_limit, 2)
+            self.assertEqual(config.repair_policy.value, "bounded_f2p_feedback")
             self.assertEqual(config.max_cost_usd, Decimal("1.25"))
             self.assertEqual(config.pricing.source, "configured-test")
             self.assertEqual(config.access_policy.hidden_paths, ("private",))

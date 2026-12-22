@@ -1,0 +1,31 @@
+"""Bind injected graph dependencies to the policy covered by the run digest."""
+
+from dataclasses import replace
+
+from agent.architect.research_limits import configured_round_limit
+from agent.architect.runtime import ArchitectRuntime
+from agent.developer.runtime import DeveloperRuntime
+from agent.runtime.config import RunConfig
+
+
+def bind_graph_runtimes(
+    config: RunConfig,
+    architect: ArchitectRuntime,
+    developer: DeveloperRuntime,
+    *,
+    default_rounds: int | None = None,
+) -> tuple[ArchitectRuntime, DeveloperRuntime]:
+    """Defaults inherit RunConfig. Explicit overrides must match it exactly."""
+    rounds = configured_round_limit(architect, config, default=default_rounds)
+    window = config.last_n_observations
+    for runtime in (architect, developer):
+        requested = runtime.last_n_observations
+        if requested is not None and (type(requested) is not int or requested != window):
+            raise ValueError("Observation window differs from RunConfig")
+    retries = developer.local_retry_limit
+    if type(retries) is not int or retries not in (0, config.local_retry_limit):
+        raise ValueError("Developer retry limit differs from RunConfig")
+    return (
+        replace(architect, research_round_limit=rounds, last_n_observations=window),
+        replace(developer, local_retry_limit=config.local_retry_limit, last_n_observations=window),
+    )

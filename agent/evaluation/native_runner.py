@@ -197,12 +197,15 @@ class NativeRequestsRunner:
             status=VerificationCheckStatus.EXECUTION_ERROR,exit_code=None,message=message)
 
 
-REVIEWED_NATIVE_SEAL_PROFILES = frozenset({'flask5063', 'sympy14308', 'xarray4493'})
+from agent.evaluation.native_nontls_profile import SEALABLE_NOTLS_PROFILES
+
+REVIEWED_NATIVE_SEAL_PROFILES = frozenset(profile.key for profile in SEALABLE_NOTLS_PROFILES)
 
 
 def _concrete_native_runner_types():
     from agent.evaluation.native_flask_runner import NativeFlaskRunner
     from agent.evaluation.native_flask5063_runner import NativeFlask5063Runner
+    from agent.evaluation.native_generic_runner import GenericNoTlsNativeRunner
     from agent.evaluation.native_pytest_runner import NativePytestRunner
     from agent.evaluation.native_seaborn_runner import NativeSeabornRunner
     from agent.evaluation.native_sympy14308_runner import NativeSympy14308Runner
@@ -211,6 +214,7 @@ def _concrete_native_runner_types():
         NativeRequestsRunner,
         NativeFlaskRunner,
         NativeFlask5063Runner,
+        GenericNoTlsNativeRunner,
         NativePytestRunner,
         NativeSeabornRunner,
         NativeSympy14308Runner,
@@ -237,10 +241,54 @@ class NativeAdmission:
     def __init__(self,runner):
         if not _concrete_native_runner(runner):
             raise ValueError('Concrete reviewed native runner required')
+        from agent.evaluation.native_generic_runner import GenericNoTlsNativeRunner, canonical_runner_profile
+        self._generic_profile = None
+        if type(runner) is GenericNoTlsNativeRunner:
+            profile = canonical_runner_profile(getattr(runner, '_profile', None))
+            if not profile.pins.terminal_sealable:
+                raise ValueError('Sealable reviewed native profile required')
+            self._generic_profile = profile
         self.runner=runner
+        # Newer profiles may expand a logical test ID into pinned member cases.
+        self._member_runner = isinstance(runner, GenericNoTlsNativeRunner)
+        self._task = getattr(runner, '_observed_task' if self._member_runner else 'task', None)
+
+    def permits_feedback(self, runner, baseline, post):
+        """The observer anonymizes IDs. Only the pinned F2P roster grants extra turns."""
+        task = self._task
+        if (runner is not self.runner or type(task) is not NativeTaskSpec
+                or len(baseline) != 1 or len(post) != 1
+                or baseline[0].report is None or post[0].report is None):
+            return False
+        mapping = getattr(runner, '_mapping' if self._member_runner else 'case_mapping', ())
+        roster = task.fail_to_pass + task.pass_to_pass
+        before, after = baseline[0].report.case_map, post[0].report.case_map
+        if (tuple(source for source, _ in mapping) != roster
+                or len(before) != len(roster) or before.keys() != after.keys()
+                or {target for _, target in mapping} != before.keys()):
+            return False
+        targets = dict(mapping)
+        return (all(before[targets[c]].status.value == 'pass' for c in task.pass_to_pass)
+                and all(before[targets[c]].status.value == 'fail' for c in task.fail_to_pass)
+                and any(after[targets[c]].status.value == 'fail' for c in task.fail_to_pass))
 
     def finalize_resources(self,runner,workspace_root):
         """Seal graph-terminal resources for reviewed native runners that support it."""
+        from agent.evaluation.native_generic_runner import GenericNoTlsNativeRunner
+        if self._generic_profile is not None:
+            profile_key = self._generic_profile.pins.key
+            try:
+                matches = (
+                    runner is self.runner
+                    and type(runner) is GenericNoTlsNativeRunner
+                    and getattr(runner, '_profile', None) is self._generic_profile
+                    and Path(workspace_root).resolve() == runner.generation_root
+                )
+            except (AttributeError,OSError,ValueError,TypeError,RuntimeError):
+                matches = False
+            if not matches:
+                return {'profile': profile_key, 'status': 'UNKNOWN', 'code': 'owner_identity_changed'}
+            return GenericNoTlsNativeRunner.finalize_resources(runner)
         sealable=_sealable_native_runner_profiles()
         runner_type=type(runner)
         profile=sealable.get(runner_type)
@@ -259,4 +307,6 @@ class NativeAdmission:
         return runner_type.finalize_resources(runner)
 
     def permits(self,spec,runner,workspace_root):
+        if self._generic_profile is not None and getattr(runner, '_profile', None) is not self._generic_profile:
+            return False
         return runner is self.runner and _concrete_native_runner(runner) and runner.permits(spec,workspace_root)

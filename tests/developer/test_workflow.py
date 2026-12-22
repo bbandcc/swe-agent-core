@@ -520,6 +520,54 @@ class DeveloperWorkflowTests(unittest.TestCase):
             )
             self.assertEqual(target.read_text(encoding="utf-8"), "value = 1\n")
 
+    def test_local_correction_is_bounded_and_atomic(self):
+        tmp_path = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        target = tmp_path / "app.py"
+        for limit, succeeds in ((1, True), (2, False)):
+            target.write_text("return 41\n")
+            def propose(values):
+                self.assertEqual(target.read_text(), "return 41\n")
+                feedback = values["verification_feedback"].get("local_edit")
+                if feedback:
+                    self.assertEqual(feedback["code"], "match_not_found")
+                    self.assertIn("return 41", feedback["excerpt"])
+                return search_replace_block("return 41" if feedback and succeeds else "missing", "return 42")
+
+            runtime = DeveloperRuntime(
+                lambda: DeveloperEditExecutor(WorkspaceEditor(tmp_path)), lambda: "app.py",
+                lambda _: AIMessage("ready"), propose, propose, local_retry_limit=limit)
+            graph = create_developer_workflow(runtime, research_tools=[])
+            result = graph.invoke({"implementation_plan": implementation_plan()})
+            self.assertEqual(result["last_edit_result"].status,
+                             EditStatus.APPLIED if succeeds else EditStatus.REJECTED)
+            self.assertEqual(target.read_text(), "return 42\n" if succeeds else "return 41\n")
+
+
+    def test_local_correction_cannot_exceed_durable_budget(self):
+        tmp_path = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        from agent.runtime import ModelCallResult, UsageMeasurement, UsageStatus
+
+        def measured(value):
+            return ModelCallResult(value=value, usage=UsageMeasurement(
+                UsageStatus.PARTIAL, 1, 1, 2, None, None), response_digest="d" * 64)
+
+        target = tmp_path / "app.py"
+        target.write_text("return 41\n")
+        runtime = DeveloperRuntime(
+            lambda: DeveloperEditExecutor(WorkspaceEditor(tmp_path)), lambda: "app.py",
+            lambda _: measured(AIMessage("ready")),
+            lambda _: measured(search_replace_block("missing", "return 42")),
+            lambda _: None, local_retry_limit=2)
+        graph = create_developer_workflow(runtime, research_tools=[],
+            budget_boundary=DurableBudgetBoundary("retry", clock=lambda: 100.0),
+            run_id="retry", task_id="task")
+        result = graph.invoke({"implementation_plan": implementation_plan(),
+            "budget": BudgetSnapshot.create(max_steps=3, max_cost_usd=None, deadline_at=200.0)})
+        self.assertIsNotNone(result["runtime_error_code"])
+        self.assertEqual(result["budget"].steps_used, 3)
+        self.assertFalse(result["budget"].active)
+        self.assertEqual(target.read_text(), "return 41\n")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -53,14 +53,95 @@ class NativeReceiptTests(unittest.TestCase):
         saved=write_run_record(self.runtime,replace(record,verification_status='improved'))
         self.assertTrue(saved.success)
 
-    def bind(self, *, native=None, receipts=None, result=None, mapping=None):
+    def bind(self, *, native=None, receipts=None, result=None, mapping=None, baseline_error_policy=None):
         return bind_native_receipts(result or self.result,spec=self.spec,
             runtime_root=self.runtime, configured_runtime_root=self.runtime,
             generation_root=self.generation, receipts=self.receipts if receipts is None else receipts,
             native_attempts=self.native if native is None else native, source_reader=lambda:self.source,
             receipt_prefix='native_receipt=',case_mapping=self.mapping if mapping is None else mapping,
             expected_image=self.identities[0].image,
-            expected_environment_sha256=self.identities[0].environment_sha256)
+            expected_environment_sha256=self.identities[0].environment_sha256,
+            baseline_error_policy=baseline_error_policy)
+
+    def test_feedback_binds_original_intermediate_report_policy_and_budget(self):
+        from agent.runtime.budget import BudgetSnapshot, CallKind, CallReservation, CallStatus
+        from agent.verification import RepairPolicy
+
+        policy = RepairPolicy.BOUNDED_F2P_FEEDBACK
+        before, final = self.result.state['verification_attempts']
+        rid = '3' * 32
+        summary = replace(before.result, message='native_receipt=' + rid)
+        spec = VerificationSpec('observer', summary.argv, report_path='report.xml')
+
+        def post(index, report):
+            return VerificationAttempt.started(run_id=before.run_id, task_id=before.task_id,
+                phase='post', repair_attempt=index, spec_index=0, spec=spec, attempt_ordinal=0,
+                workspace_revision=before.workspace_revision).with_result(report)
+
+        middle = replace(self.native[0], identity=replace(self.identities[1],
+            attempt_id=rid, source_sha256='8'*64))
+        self.native = (self.native[0], middle, replace(self.native[1],
+            identity=replace(self.identities[1], repair_attempt=1)))
+        self.receipts.append(dict(receipt_id=rid, source_hash='8'*64,
+            result_digest=hashlib.sha256(json.dumps(asdict(summary), sort_keys=True,
+                default=str).encode()).hexdigest()))
+        budget = BudgetSnapshot(3, None, 100., tuple(CallReservation(
+            str(i), str(i), CallKind.MODEL, CallStatus.COMPLETED, 'b'*64) for i in range(2)))
+        path = self.runtime / self.result.record_ref
+        record = RunRecord.from_dict(json.loads(path.read_text(encoding='utf-8')))
+        audit = dict(max_steps=3, steps_used=2, cost_microusd=0, max_cost_microusd=None,
+                     deadline_at=100., cost_unknown=False,
+                     repair_policy=policy.value)
+        self.assertTrue(write_run_record(self.runtime, replace(record, budget=audit)).success)
+        state = dict(self.result.state, budget=budget, run_config_digest=record.run_config_digest,
+            applied_repair_policy=policy.value, repair_attempts=1,
+            verification_attempts=(before, post(0, summary), post(1, final.result)),
+            repair_failure_signatures=((('observer', 'observer::case_0', 'fail'),),),
+            repair_patch_digests=('c'*64,))
+        result = replace(self.result, state=state, repair_policy=policy)
+        bound = self.bind(result=result)
+        self.assertTrue(bound.resolved, bound)
+        self.assertFalse(self.bind(result=replace(result, repair_policy=RepairPolicy.REGRESSION_ONLY)).resolved)
+        for change in (dict(repair_failure_signatures=()), dict(budget=replace(budget, max_steps=4)),
+                       dict(run_config_digest='9'*64), dict(applied_repair_policy='regression_only')):
+            with self.subTest(change=change):
+                self.assertFalse(self.bind(result=replace(result, state={**state, **change})).resolved)
+
+        # Even matching result and checkpoint cannot override the original record.
+        changed = dict(audit, repair_policy=RepairPolicy.REGRESSION_ONLY.value)
+        self.assertTrue(write_run_record(self.runtime, replace(record, budget=changed)).success)
+        self.assertIn('repair_policy_mismatch', self.bind(result=result).issues)
+
+    def test_native_dispatch_requires_failing_f2p_not_only_preexisting_p2p(self):
+        from types import SimpleNamespace
+        from agent.developer.state import DeveloperStatus
+        from agent.evaluation.native_runner import NativeAdmission, NativeRequestsRunner
+        from agent.verification import RepairPolicy
+        from agent.verification.evaluation import evaluate_acceptance
+        from agent.verification.workflow import VerificationController
+
+        runner = object.__new__(NativeRequestsRunner)
+        runner.task, runner.case_mapping = self.spec, self.mapping
+        controller = VerificationController((), runner, self.generation,
+            reviewed_inputs=NativeAdmission(runner), repair_policy=RepairPolicy.BOUNDED_F2P_FEEDBACK)
+        summary = self.result.state['verification_attempts'][0].result
+        def route(report):
+            checks = (replace(summary, report=report),)
+            return controller.route_after_post(SimpleNamespace(
+                verification_status=VerificationStatus.PRE_EXISTING_FAILURE,
+                developer_status=DeveloperStatus.COMPLETED, repair_attempts=0,
+                acceptance=evaluate_acceptance(checks, checks),
+                baseline_verification=checks, post_verification=checks))
+        self.assertEqual(route(summary.report), 'repair')
+        first, second = summary.report.cases
+        wrong = replace(summary.report, cases=(replace(first, status=second.status),
+                                               replace(second, status=first.status)))
+        self.assertEqual(route(wrong), 'end')
+
+    def test_checkpoint_cannot_self_authorize_feedback(self):
+        changed = replace(self.result, state={**self.result.state,
+            "applied_repair_policy": "bounded_f2p_feedback"})
+        self.assertIn("repair_policy_mismatch", self.bind(result=changed).issues)
 
     def test_complete_original_reports_bind_without_conflating_uuid_and_attempt_sha(self):
         result=self.bind()
@@ -191,6 +272,46 @@ class NativeReceiptTests(unittest.TestCase):
             restored=reader.get_state(config).values
         self.assertEqual(tuple(restored['verification_attempts']),self.result.state['verification_attempts'])
         self.assertTrue(self.bind(result=replace(self.result,state=restored)).resolved)
+
+    def test_reviewed_baseline_error_policy_binds_original_junit_and_rejects_without_policy(self):
+        from agent.evaluation.native_result import REVIEWED_BASELINE_ERROR_POLICIES, validate_native_attempt
+        policy = REVIEWED_BASELINE_ERROR_POLICIES['sympy__sympy-18835']
+        spec = replace(self.spec, instance_id=policy.task_id, repository='sympy/sympy',
+                       version='1.6', row_sha256=policy.row_sha256, parser_id='sympy',
+                       fail_to_pass=('test_uniq',), pass_to_pass=('test_ok',))
+        mapping = (('test_uniq', 'observer::case_0'), ('test_ok', 'observer::case_1'))
+        identities = tuple(replace(i, task_id=spec.instance_id, row_sha256=spec.row_sha256)
+                           for i in self.identities)
+        native = (
+            validate_native_attempt(spec, identities[0], expected_identity=identities[0],
+                log='test_uniq E\ntest_ok ok\n', exit_code=1, completed=True, cleanup_complete=True,
+                baseline_error_policy=policy),
+            validate_native_attempt(spec, identities[1], expected_identity=identities[1],
+                log='test_uniq ok\ntest_ok ok\n', exit_code=0, completed=True, cleanup_complete=True,
+                baseline_error_policy=policy),
+        )
+        approved = VerificationSpec('observer', ('python', '-m', 'pytest', '--junitxml=report.xml'),
+                                    report_path='report.xml')
+        run_identity = replace(self.result.state['run_identity'], task_id=spec.instance_id)
+        attempts = tuple(
+            VerificationAttempt.started(
+                run_id=a.run_id, task_id=spec.instance_id, phase=a.phase,
+                repair_attempt=a.repair_attempt, spec_index=a.spec_index, spec=approved,
+                attempt_ordinal=a.attempt_ordinal, workspace_revision=a.workspace_revision,
+            ).with_result(a.result)
+            for a in self.result.state['verification_attempts']
+        )
+        path = self.runtime / self.result.record_ref
+        record = RunRecord.from_dict(json.loads(path.read_text(encoding='utf-8')))
+        saved = write_run_record(self.runtime, replace(record, task_id=spec.instance_id))
+        self.assertTrue(saved.success)
+        result = replace(self.result, record_ref=saved.record_ref,
+                         state={**self.result.state, 'run_identity': run_identity,
+                                'verification_attempts': attempts})
+        self.spec = spec
+        self.assertFalse(self.bind(native=native, result=result, mapping=mapping).resolved)
+        bound = self.bind(native=native, result=result, mapping=mapping, baseline_error_policy=policy)
+        self.assertTrue(bound.resolved, bound)
 
 
 if __name__ == '__main__': unittest.main()

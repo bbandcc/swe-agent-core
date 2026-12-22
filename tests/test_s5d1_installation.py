@@ -157,14 +157,12 @@ class CleanWheelInstallationTests(unittest.TestCase):
 
             with zipfile.ZipFile(wheel) as archive:
                 members = set(archive.namelist())
-            for package_file in (
-                "agent/__init__.py",
-                "agent/architect/graph.py",
-                "agent/developer/graph.py",
-                "agent/tools/write.py",
-                "helpers/prompts.py",
-            ):
-                self.assertIn(package_file, members)
+            expected_sources = {
+                file.relative_to(source).as_posix()
+                for package in ("agent", "helpers")
+                for file in (source / package).rglob("*.py")
+            }
+            self.assertFalse(expected_sources - members, sorted(expected_sources - members))
             for prompt_path in PROMPT_PATHS:
                 self.assertIn(prompt_path, members)
 
@@ -236,7 +234,16 @@ expected = json.loads(os.environ["S5D1_PROMPT_PATHS"])
 repo = Path(os.environ["S5D1_REPOSITORY_ROOT"]).resolve()
 prefix = Path(sys.prefix).resolve()
 assert sys.version_info[:2] == (3, 12), sys.version
-for module in (agent, helpers.prompts):
+# Import the new native adapters and R7 graph dependencies from the installed wheel.
+for name in (
+    "agent", "helpers.prompts", "agent.evaluation.native_django_baseline",
+    "agent.evaluation.native_generic_candidate", "agent.evaluation.native_generic_runner",
+    "agent.evaluation.native_xarray4094", "agent.evaluation.native_graph",
+    "agent.common.tool_message_renderer", "agent.architect.graph", "agent.developer.graph",
+    "agent.runtime.graph_policy", "agent.runtime.semantics", "agent.runtime.durable",
+    "agent.verification.workflow", "agent.graph",
+):
+    module = importlib.import_module(name)
     origin = Path(module.__file__).resolve()
     assert origin.is_relative_to(prefix), (module.__name__, origin, prefix)
     assert not origin.is_relative_to(repo), (module.__name__, origin, repo)

@@ -12,9 +12,9 @@ import time
 import uuid
 from agent.workspace import has_single_regular_file_link
 
-from .native_nontls_profile import FLASK4045, FLASK5063, SYMPY14308, XARRAY4493, canonical_pins
+from .native_nontls_profile import FLASK4045, SEALABLE_NOTLS_PROFILES, XARRAY4493, canonical_pins
 
-_TERMINAL_SEAL_PROFILES = (XARRAY4493, FLASK5063, SYMPY14308)
+_TERMINAL_SEAL_PROFILES = SEALABLE_NOTLS_PROFILES
 _TERMINAL_SEAL_AUTHORITY = object()
 _XARRAY_TERMINAL_SEALED = object()
 

@@ -7,7 +7,9 @@ import os
 from pathlib import Path
 import sys
 
-from agent.evaluation.native_result import NativeAttemptResult, validate_native_attempt
+from agent.evaluation.native_result import (
+    NativeAttemptResult, NativeBaselineErrorPolicy, validate_native_attempt,
+)
 from agent.verification.contracts import VerificationCheckStatus, VerificationResult, VerificationSpec
 from agent.verification.runner import VerificationRunner
 from agent.workspace import has_single_regular_file_link
@@ -53,7 +55,8 @@ def native_observer_spec(directory: Path, *, timeout_seconds: float = 30) -> Ver
 def observe_native_result(task, observed_identity, *, expected_identity, log: str,
                           exit_code: int | None, completed: bool, cleanup_complete: bool,
                           directory: Path, runtime_root: Path,
-                          timeout_seconds: float = 30) -> NativeObserverResult:
+                          timeout_seconds: float = 30,
+                          baseline_error_policy: NativeBaselineErrorPolicy | None = None) -> NativeObserverResult:
     """Execute only authored pytest; foreign names/log text never enter its code.
 
     Caller owns both disjoint directories and excludes concurrent host writers.
@@ -70,7 +73,8 @@ def observe_native_result(task, observed_identity, *, expected_identity, log: st
         if (type(timeout_seconds) not in (int,float) or not math.isfinite(timeout_seconds)
                 or not 0<timeout_seconds<=60):return error('Invalid native observer deadline')
         native=validate_native_attempt(task,observed_identity,expected_identity=expected_identity,
-            log=log,exit_code=exit_code,completed=completed,cleanup_complete=cleanup_complete)
+            log=log,exit_code=exit_code,completed=completed,cleanup_complete=cleanup_complete,
+            baseline_error_policy=baseline_error_policy)
         if not native.valid:return error('Native observation rejected')
         if (os.environ.get('PYTEST_DISABLE_PLUGIN_AUTOLOAD')!='1'
                 or os.environ.get('PYTHONDONTWRITEBYTECODE')!='1'

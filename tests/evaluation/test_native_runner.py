@@ -91,12 +91,16 @@ class NativeAdmissionTests(unittest.TestCase):
                 )
 
     def test_reviewed_seal_profiles_match_sealable_runner_registry(self):
+        from agent.evaluation.native_generic_runner import REVIEWED_RUNNER_PROFILES
         from agent.evaluation.native_runner import (
             REVIEWED_NATIVE_SEAL_PROFILES,
             _sealable_native_runner_profiles,
         )
 
-        self.assertEqual(set(_sealable_native_runner_profiles().values()), REVIEWED_NATIVE_SEAL_PROFILES)
+        registered = set(_sealable_native_runner_profiles().values()) | {
+            key for key, profile in REVIEWED_RUNNER_PROFILES.items() if profile.pins.terminal_sealable
+        }
+        self.assertEqual(registered, REVIEWED_NATIVE_SEAL_PROFILES)
 
 
 if __name__=='__main__':unittest.main()

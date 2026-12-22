@@ -333,7 +333,9 @@ class DurableWriteRecoveryTests(unittest.TestCase):
             env=env,
             capture_output=True,
             text=True,
-            timeout=30,
+            # Includes Windows interpreter startup, imports and SQLite recovery.
+            # This watchdog is independent of the workflow's own deadline.
+            timeout=90,
         )
 
     def test_durable_stale_write_intent_identity_fails_closed(self):

@@ -15,6 +15,7 @@ from pydantic import SecretStr
 
 from agent.config import ModelSettings, model_settings
 from agent.verification.contracts import (
+    RepairPolicy,
     RepairScopePolicy,
     VerificationRecoveryPolicy,
     VerificationSpec,
@@ -120,8 +121,22 @@ class RunConfig:
         default_factory=WorkspaceAccessPolicy.default
     )
     repair_scope_policy: RepairScopePolicy = RepairScopePolicy.LAST_FILE
+    research_round_limit: int | None = None
+    repair_policy: RepairPolicy = RepairPolicy.REGRESSION_ONLY
+    last_n_observations: int | None = None
+    local_retry_limit: int = 0
 
     def __post_init__(self) -> None:
+        window = self.last_n_observations
+        if window is not None and (type(window) is not int or window < 0):
+            raise RunConfigError(RunConfigErrorCode.INVALID_VALUE, "Invalid last_n_observations.")
+        if type(self.local_retry_limit) is not int or not 0 <= self.local_retry_limit <= 2:
+            raise RunConfigError(RunConfigErrorCode.INVALID_VALUE, "Invalid local_retry_limit.")
+        limit = self.research_round_limit
+        if limit is not None and (type(limit) is not int or not 1 <= limit <= 4):
+            raise RunConfigError(RunConfigErrorCode.INVALID_VALUE, "Invalid research_round_limit.")
+        if type(self.repair_policy) is not RepairPolicy:
+            raise RunConfigError(RunConfigErrorCode.INVALID_VALUE, "Invalid repair_policy.")
         workspace = _validated_root(self.workspace_root, must_exist=True)
         runtime = _validated_root(self.runtime_root, must_exist=False)
         if _roots_overlap(workspace, runtime):
@@ -278,6 +293,9 @@ def load_run_config(environ: Mapping[str, str]) -> RunConfig:
                 RepairScopePolicy.LAST_FILE.value,
             )
         )
+        repair_policy = RepairPolicy(
+            environ.get("SWE_AGENT_REPAIR_POLICY", RepairPolicy.REGRESSION_ONLY.value)
+        )
         access_policy = WorkspaceAccessPolicy(
             hidden_paths=parse_configured_paths(
                 environ.get("SWE_AGENT_HIDDEN_PATHS", ""),
@@ -315,6 +333,12 @@ def load_run_config(environ: Mapping[str, str]) -> RunConfig:
         verification_recovery_policy=recovery_policy,
         access_policy=access_policy,
         repair_scope_policy=repair_scope_policy,
+        repair_policy=repair_policy,
+        research_round_limit=_optional_integer(environ, "SWE_AGENT_RESEARCH_ROUND_LIMIT"),
+        last_n_observations=_optional_integer(environ, "SWE_AGENT_LAST_N_OBSERVATIONS"),
+        local_retry_limit=_parse_integer(
+            environ.get("SWE_AGENT_LOCAL_RETRY_LIMIT", "0"), "SWE_AGENT_LOCAL_RETRY_LIMIT"
+        ),
     )
 
 
@@ -483,6 +507,10 @@ def _load_pricing(environ: Mapping[str, str]) -> TokenPricing | None:
         _parse_decimal(values[1], names[1]),
         values[2],
     )
+
+
+def _optional_integer(environ: Mapping[str, str], name: str) -> int | None:
+    return _parse_integer(environ[name], name) if name in environ else None
 
 
 def _parse_integer(value: Any, name: str) -> int:

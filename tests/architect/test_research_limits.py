@@ -149,3 +149,16 @@ class ResearchLimitsTests(unittest.TestCase):
         final=events[-1]['settle_extract_implementation_plan']['budget']
         self.assertFalse(final.active);self.assertFalse(final.has_unknown_outcome)
         self.assertEqual(len(final.reservations),6)
+
+    def test_runtime_rounds_override_native_factory_default(self):
+        from dataclasses import replace
+        runtime = self.runtime(lambda _: measured(AIMessage("done")))
+        for limit in (2, 3, 4):
+            graph = create_architect_workflow(
+                replace(runtime, research_round_limit=limit), research_tools=[],
+                research_round_limit=1, budget_boundary=DurableBudgetBoundary("rounds", clock=lambda: 100.0))
+            events = graph.stream({"implementation_research_scratchpad": [HumanMessage("task")],
+                "budget": BudgetSnapshot.create(max_steps=20, max_cost_usd=None, deadline_at=200.0)}, stream_mode="updates")
+            policies = [update["architect_research_policy"] for event in events
+                        for update in event.values() if "architect_research_policy" in update]
+            self.assertEqual(set(policies), {f"bounded-v1:{limit}"})

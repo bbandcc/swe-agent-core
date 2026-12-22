@@ -475,6 +475,7 @@ class AdmissionLockTests(RunConfigTestCase):
         release_timeout: float = 120.0,
         readiness_timeout: float = 60.0,
         contender_startup_gate: bool = False,
+        same_thread_separate_workspaces: bool = False,
     ) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -482,6 +483,10 @@ class AdmissionLockTests(RunConfigTestCase):
             workspace.mkdir()
             runtime = root / "runtime"
             marker = workspace / "side-effects.txt"
+            contender_workspace = workspace
+            if same_thread_separate_workspaces:
+                contender_workspace = root / "second"
+                contender_workspace.mkdir()
             release = root / "release.txt"
             processes = []
             readers = []
@@ -490,11 +495,11 @@ class AdmissionLockTests(RunConfigTestCase):
             def event(name, **fields):
                 events.append({"event": name, "monotonic_ns": time.perf_counter_ns(), **fields})
 
-            def spawn(source, thread, *extra):
+            def spawn(source, thread, *extra, target=workspace):
                 event("spawn", thread=thread)
                 process = subprocess.Popen(
-                    [sys.executable, "-c", source, str(workspace), str(runtime),
-                     str(marker), thread, "0.0", *extra],
+                    [sys.executable, "-c", source, str(target), str(runtime),
+                     str(target / marker.name), thread, "0.0", *extra],
                     cwd=Path(__file__).resolve().parents[2],
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
@@ -545,7 +550,9 @@ class AdmissionLockTests(RunConfigTestCase):
                         """
                     )
                     contender_source = prefix + contender_source
-                second = spawn(contender_source, "thread-b")
+                second = spawn(contender_source,
+                    "thread-a" if same_thread_separate_workspaces else "thread-b",
+                    target=contender_workspace)
                 if contender_startup_gate:
                     startup_deadline = time.monotonic() + 60.0
                     while not started.exists():
@@ -583,6 +590,8 @@ class AdmissionLockTests(RunConfigTestCase):
                     f"unexpected contender result: {second_result}; marker={marker_content!r}",
                 )
                 self.assertEqual(marker_content, "thread-a\n")
+                if same_thread_separate_workspaces:
+                    self.assertFalse((contender_workspace / marker.name).exists())
             finally:
                 # Unblock the holder on every error path before bounded tree cleanup.
                 original_failure = sys.exception()
@@ -839,59 +848,7 @@ class AdmissionLockTests(RunConfigTestCase):
             self.assertEqual(marker.read_text(encoding="utf-8"), "thread-a\n")
 
     def test_real_subprocesses_same_runtime_thread_block_different_workspaces(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            first_workspace = root / "workspace-a"
-            second_workspace = root / "workspace-b"
-            first_workspace.mkdir()
-            second_workspace.mkdir()
-            runtime = root / "runtime"
-            first_marker = first_workspace / "side-effects.txt"
-            second_marker = second_workspace / "side-effects.txt"
-            command = [sys.executable, "-c", _DURABLE_PROCESS]
-            first = subprocess.Popen(
-                [
-                    *command,
-                    str(first_workspace),
-                    str(runtime),
-                    str(first_marker),
-                    "same-thread",
-                    "20.0",
-                ],
-                cwd=Path(__file__).resolve().parents[2],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-            )
-            try:
-                self.assertEqual(first.stdout.readline().strip(), "factory")
-                second = subprocess.Popen(
-                    [
-                        *command,
-                        str(second_workspace),
-                        str(runtime),
-                        str(second_marker),
-                        "same-thread",
-                        "0.0",
-                    ],
-                    cwd=Path(__file__).resolve().parents[2],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                )
-                second_result = self._read_json_output(second)
-                first_result = self._read_json_output(first)
-            finally:
-                if first.poll() is None:
-                    first.terminate()
-                    first.wait(timeout=10)
-
-            self.assertEqual(first_result["status"], "completed")
-            self.assertEqual(second_result["status"], "rejected")
-            self.assertEqual(second_result["error"], AdmissionErrorCode.BUSY.value)
-            self.assertEqual(second_result["factory"], 0)
-            self.assertEqual(first_marker.read_text(encoding="utf-8"), "same-thread\n")
-            self.assertFalse(second_marker.exists())
+        self._assert_durable_contention(same_thread_separate_workspaces=True)
 
     @unittest.skipUnless(os.name == "nt", "Windows path case semantics")
     def test_windows_case_variant_has_same_workspace_key(self) -> None:

@@ -1,6 +1,17 @@
 # 支持范围与验证状态
 
-## 当前有效状态（2026-12-14，R5 基线 `df533d9`／公开 `2c0d545`）
+## 当前有效状态（2026-12-22，R6 20/20 声明式收口 + R7a–R7d 离线合入，核心与门禁基线 `f66c51a`）
+
+- **源码已确认**：
+  - **R6 声明式执行器收敛**：`NoTlsRunnerProfile` + `GenericNoTlsNativeRunner` 与封闭 `NativeBaselineErrorPolicy`（仅限 `django__django-15252` 与 `sympy__sympy-18835` 基线，含严格重复 traceback 标题投影）已接入剩余全部 13 题，连同此前 7 个具体原生执行器覆盖 **20/20 固定 SWE-bench 基准任务**；`agent/evaluation/native_xarray4094.py` 仅为 `XARRAY4094` 提供经树哈希校验（`b727bc7d...`）的 `/trusted-pandas` 只读非 `noexec` 绑定挂载；`repository_observer.py` / `repository_candidate.py` 已支持受控 `max_entries`（4096/8192）并绑定目录枚举身份、拒绝祖先重解析点。顶层 `agent/graph.py` 保持零单题硬编码。
+  - **R7a–R7d 核心引擎离线机制**：已合入按轮次历史观测折叠（`last_n_observations`）、可配置研究轮次（`ArchitectRuntime.research_round_limit`）、单文件事务内局部编辑自纠（`DeveloperRuntime.local_retry_limit`）与可选有界 F2P 反馈修复（`RepairPolicy.BOUNDED_F2P_FEEDBACK`，原生与默认路径保持 `REGRESSION_ONLY` 并逐轮核验失败证据）。`d4d50f2` 将四项策略统一绑定到 `RunConfig` 与 `semantic_config_digest`，五个图工厂使用相同配置。默认值保持 v7 摘要不变，恢复时拒绝策略漂移。
+- **测试已验证**：
+  - **本地离线门禁**（`f66c51a`）：175 个支持目标覆盖 XARRAY4094 独立测试，观测折叠和局部自纠的 3 个用例也已纳入 unittest。Windows 本地 unittest 与 pytest 各收集 1,266 项，各通过 1,244、跳过 22、失败 0。独立 wheel 冒烟 2/2 通过，核对 197 个 Python 源文件、隔离安装后的核心模块来源和 11 个提示资源。两套门禁都包含 wheel 冒烟，不能重复计数。
+  - **本地 Linux Docker 累计 20/20 原图闭环**：此前 7 个具体执行器已有闭环记录。R6.3 报告以 `bd1f5c3` 为 XARRAY4094 挂载基线，在 Docker Desktop `29.8.2 linux/x86_64` 上串行实跑 `create_workflow_graph` + `start_run` + `SqliteSaver` + `GenericNoTlsNativeRunner` + `NativeAdmission` + `lease_owner`/`recover` + `bind_attempts`，R6.3 全部 **13/13 题均通过**（`completed / improved / CLEANED(owner_sealed) / sqlite_seal_matches=true / bindings_count=2`，含 `sympy-18835` 与 `django-15252` 的 `ERROR`-baseline 闭环、`django-13768`/`django-15252` 的 `max_entries=8192` 闭环及 `pydata__xarray-4094` 的 `/trusted-pandas` 只读挂载闭环），零付费模型请求，历史台账 `batch.jsonl` SHA-256（`5d409781...`）未变；完整逐题记录与前期失败对照保留于本地私有归档 `research/continuation_20261215/R6_REAL_DOCKER_CLOSURE_REPORT.json`。
+  - **双平台托管 CI 边界**：最近一次远端双平台托管 CI 通过记录仍是下方 R5 公开快照 `2c0d545`（Run `49314852481`），**不借用给 R6/R7 新源码**；新脱敏快照仍须独立跑通 GitHub Actions 的 Ubuntu 和 Windows 门禁。
+- **仍待实验 / 未完成**：原 4 元 20 题账本维持 4 槽已占（仅 3 题实际模型调用/19 请求/0 解决、峰值保守估算 0.098730 元）、16 槽未用；R7a–R7d 真实模型解决率/Token 成本/耗时对照实验（R8）尚未开启；独立 Windows 实验室隔离安全恢复继续后置，不阻塞 Linux 主线。
+
+## 历史快照（2026-12-14，R5 基线 `df533d9`／公开 `2c0d545`）
 
 20/20 作者环境校准完成，16/16 未用槽完成本地三组候选执行控制。7/20 已打通生产原图/SQLite 闭环（Requests 3362、Flask 4045、Pytest 9359、Seaborn 3010、Xarray 4493、Flask 5063、SymPy 14308），其余 11 题待接持久所有者/原图/SQLite，Django 15252 与 SymPy 18835 待受控 `ERROR` 基线准入。
 
@@ -56,7 +67,7 @@ Pytest9359原生候选、持久容器／期限、具体runner、原图／SQLite�
 
 策略最多8请求、每次最大输出2048 token、总预留上界0.917504元。输入上界依固定公开模板/tokenizer推导，软件预算以供应商遵循公开协议和核价为前提。只给已允许工具和G工作区，不给候选容器oracle或凭据。
 
-推导与固定上游源码见[预算依据](../research/remaining-20261111/BUDGET_RESEARCH.md)。只支持受审的纯文本/本地函数协议，新字段和收费工具不能自动沿用此上界。
+推导与固定上游源码见本地私有归档 `research/remaining-20261111/BUDGET_RESEARCH.md`。只支持受审的纯文本/本地函数协议，新字段和收费工具不能自动沿用此上界。
 
 受影响156项回归、25项试点边界和4项Docker控制已通过；这些数字属于相应固定版本，不能当新CI成绩。新增评测与最终双平台CI以当前交付报告和实际GitHub run为准。
 

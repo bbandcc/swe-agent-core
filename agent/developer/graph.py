@@ -78,6 +78,12 @@ def create_developer_workflow(
     task_id: str | None = None,
 ):
     runtime = runtime or default_developer_runtime()
+    if type(runtime.local_retry_limit) is not int or not 0 <= runtime.local_retry_limit <= 2:
+        raise ValueError("Local retry limit must be 0, 1 or 2")
+
+    def render_observations(messages):
+        return render_tool_messages(messages, last_n_observations=runtime.last_n_observations)
+
     tools = list(
         search_tools + codemap_tools if research_tools is None else research_tools
     )
@@ -214,7 +220,7 @@ def create_developer_workflow(
             "codebase_structure": state.codebase_structure,
             "additional_context": current_atomic_task.additional_context,
             "atomic_implementation_research": (
-                render_tool_messages(state.atomic_implementation_research)
+                render_observations(state.atomic_implementation_research)
             ),
         }
         values, deadline_update = prepare_model_values(state, values)
@@ -248,7 +254,7 @@ def create_developer_workflow(
         values = {
             "task": current_atomic_task.atomic_task,
             "additional_context": current_atomic_task.additional_context,
-            "research": render_tool_messages(
+            "research": render_observations(
                 state.atomic_implementation_research
             ),
             "file_path": transaction.path,
@@ -259,6 +265,16 @@ def create_developer_workflow(
         if deadline_update:
             return deadline_update
         assert values is not None
+        if state.local_error:
+            values["verification_feedback"] = {
+                **values["verification_feedback"],
+                "diagnostic_data_trust": "untrusted",
+                "local_edit": {
+                    "code": state.local_error,
+                    "attempt": state.local_retries,
+                    "excerpt": transaction.working_content[:1200],
+                },
+            }
         if transaction.existed or transaction.task_ids:
             model_output = runtime.propose_existing_file_edit(values)
         else:
@@ -280,8 +296,16 @@ def create_developer_workflow(
         staged = runtime.edit_executor().stage(
             transaction, model_output, task_id=task_id
         )
+        budget_update = {**budget_update, "local_error": None, "local_retries": 0}
         if not staged.ok:
             assert staged.edit_result is not None
+            error = staged.edit_result.error_code
+            if (staged.edit_result.status is EditStatus.REJECTED
+                    and state.local_retries < runtime.local_retry_limit
+                    and error in (EditErrorCode.MATCH_NOT_FOUND, EditErrorCode.MATCH_AMBIGUOUS,
+                                  EditErrorCode.EMPTY_OLD_TEXT, EditErrorCode.INVALID_MODEL_RESPONSE)):
+                return {**budget_update, "local_error": error.value,
+                        "local_retries": state.local_retries + 1}
             if staged.edit_result.status is EditStatus.NOOP:
                 updated = replace(
                     transaction, task_ids=staged.edit_result.task_ids
@@ -649,6 +673,7 @@ def create_developer_workflow(
                 "node": name,
                 "task_index": state.current_task_idx,
                 "atomic_task_index": state.current_atomic_task_idx,
+                "local_retries": state.local_retries,
                 "file_path": transaction.path if transaction else None,
                 "file_hash": transaction.base_hash if transaction else None,
             }
@@ -877,6 +902,7 @@ def create_developer_workflow(
                 else route_after_staging(state)
             ),
             {
+                "retry": "reserve_stage_diff_for_task",
                 "next_atomic": "proceed_to_next_atomic_task",
                 "commit": "check_deadline_before_commit",
                 END: END,
@@ -960,6 +986,7 @@ def create_developer_workflow(
         "stage_diff_for_task",
         route_after_staging,
         {
+            "retry": "stage_diff_for_task",
             "next_atomic": "proceed_to_next_atomic_task",
             "commit": "commit_file_transaction",
             END: END,

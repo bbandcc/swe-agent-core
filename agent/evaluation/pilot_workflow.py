@@ -248,6 +248,7 @@ def pilot_graph_factory(runner, identity, event_sink, architect_runtime, develop
     tools = tuple(research_tools)
 
     def factory(config, run_id, saver, clock):
+        from agent.runtime.graph_policy import bind_graph_runtimes
         if (run_id != identity.run_id or config.workspace_root != runner.generation_root
                 or config.runtime_root != runner.runtime_root
                 or tuple(config.verification_specs) != (runner.spec,)):
@@ -257,13 +258,18 @@ def pilot_graph_factory(runner, identity, event_sink, architect_runtime, develop
         secrets = KnownSecretFilter.from_run_config(config)
         recorder = EventRecorder(event_sink, run_id=run_id, thread_id=identity.thread_id,
                                  task_id=identity.task_id, secret_filter=secrets, clock=clock)
+        bound_architect, bound_developer = bind_graph_runtimes(
+            config, architect_runtime, developer_runtime,
+        )
         architect = create_architect_workflow(
-            architect_runtime, research_tools=list(tools), budget_boundary=boundary,
+            bound_architect,
+            research_tools=list(tools), budget_boundary=boundary,
             secret_filter=secrets, event_recorder=recorder, access_policy=config.access_policy)
         developer = create_developer_workflow(
-            developer_runtime, research_tools=list(tools), budget_boundary=boundary,
+            bound_developer, research_tools=list(tools), budget_boundary=boundary,
             secret_filter=secrets, event_recorder=recorder, access_policy=config.access_policy)
         return create_workflow_graph(
+            repair_policy=config.repair_policy,
             architect=architect, developer=developer, verification_specs=config.verification_specs,
             verification_runner=runner, workspace_root=config.workspace_root,
             runtime_root=config.runtime_root, durable_runtime=True, clock=clock,
