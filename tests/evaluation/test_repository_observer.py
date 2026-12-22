@@ -160,22 +160,26 @@ class RepositoryObserverTests(unittest.TestCase):
         from agent.evaluation.repository_observer import capture_tree
 
         root = self.root / 'B'
-        child = root / 'nested'
+        child = (root / 'nested').resolve()
         child.mkdir()
         (child / 'value').write_bytes(b'original')
         scan = os.scandir
+        replaced = False
 
         @contextmanager
         def replace_after_scan(path):
+            nonlocal replaced
             with scan(path) as entries:
                 yield entries
-            if path == child:
-                child.rename(self.root / 'displaced')
+            if Path(path).resolve() == child:
+                child.rename(child.parent.parent / 'displaced')
                 child.mkdir()
                 (child / 'value').write_bytes(b'replacement')
+                replaced = True
 
         with patch('os.scandir', replace_after_scan), self.assertRaises(ValueError):
             capture_tree(root)
+        self.assertTrue(replaced)
 
     def test_capture_tree_and_fingerprint_enforce_bounded_max_entries(self):
         from agent.evaluation.repository_observer import (
