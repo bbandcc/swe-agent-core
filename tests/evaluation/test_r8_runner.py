@@ -174,14 +174,28 @@ class R8RunnerTests(unittest.TestCase):
             self.assertTrue(result["trials"][0]["run_config_digest"])
         self.assertEqual(len(identities), 5)
 
+    def limited_trials(self, budget):
+        # One request settles at ¥0.089410. A second reservation exceeds ¥0.20.
+        self.replies = iter([("ResearchStep", {"reasoning": "inspect", "hypothesis": "check solve"})] * 4)
+        self.usage = {"prompt_tokens": 44701, "completion_tokens": 1, "total_tokens": 44702}
+        return self.invoke(budget=budget)
+
     def test_single_trial_cap_independent_of_cohort(self):
-        self.replies = iter([("ResearchStep", {"reasoning":"inspect", "hypothesis":"check solve"})])
-        self.usage = {"prompt_tokens": 49152, "completion_tokens": 2048, "total_tokens": 51200}
-        report = self.invoke()
-        self.assertEqual(report["stop_reason"], "budget_exhausted")
-        self.assertEqual(report["api_requests"], 1)
-        self.assertEqual(report["conservative_cny"], "0.114688")
-        self.assertEqual(report["started"], 1)
+        report = self.limited_trials("0.40")
+        self.assertIsNone(report["stop_reason"])
+        self.assertEqual(report["started"], 4)
+        self.assertEqual([len(row["requests"]) for row in report["trials"]], [1, 1, 1, 1])
+        self.assertEqual(report["conservative_cny"], "0.35764")
+
+    def test_next_trial_requires_one_full_reservation(self):
+        # After task one, ¥0.114688 is enough. One micro-CNY less is not.
+        for budget, started in (("0.204098", 2), ("0.204097", 1)):
+            with self.subTest(budget=budget):
+                self.out = self.root / budget
+                report = self.limited_trials(budget)
+                self.assertEqual(report["started"], started)
+                self.assertEqual(report["api_requests"], started)
+                self.assertEqual(report["stop_reason"], "budget_exhausted")
 
     def test_unknown_cleanup_invalidates_acceptance(self):
         with patch("agent.evaluation.native_nontls_lease.recover",

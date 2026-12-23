@@ -34,14 +34,12 @@ class _Allowance(httpx.BaseTransport):
         self.limit = min(remaining, TRIAL_LIMIT_MICROCNY)
         self.lock = threading.Lock()
         self.calls = []
-        self.exhausted = False
 
     def handle_request(self, request):
         with self.lock:
             before = self.cap.summary()
             if (before["unknown"] or before["requests"] >= MAX_REQUESTS
                     or before["upper_microcny"] + RESERVE_MICROCNY > self.limit):
-                self.exhausted = True
                 raise ModelRequestRejected(BudgetErrorCode.MODEL_REQUEST_LIMIT_EXCEEDED, "R8_LIMIT")
             try:
                 response = self.cap.handle_request(request)
@@ -129,6 +127,7 @@ def dispatch(args):
         if i and not still_current(args, approval):
             stop = "gate_drift"
             break
+        # Each task gets a fresh allowance. Only the cohort balance carries over.
         if left < RESERVE_MICROCNY:
             stop = "budget_exhausted"
             break
@@ -152,8 +151,6 @@ def dispatch(args):
             held += spend["held_microcny"]
             if spend["unknown"]:
                 stop = "unknown_spend"
-            elif guard.exhausted:
-                stop = "budget_exhausted"
         snapshot = summarize(rows)
         stop = stop or snapshot["stop_reason"]
         try:
