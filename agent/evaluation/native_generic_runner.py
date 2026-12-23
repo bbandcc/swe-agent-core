@@ -587,6 +587,11 @@ class GenericNoTlsNativeRunner:
             baseline_error_policy=profile.baseline_error_policy,
         )
 
+    @property
+    def observed_attempts(self):
+        """Immutable observations for reporting. Only bind_attempts can attest them."""
+        return tuple(self._native)
+
     def bind_attempts(self, result, *, runtime_root):
         profile = self._active_profile()
         if self._expected_image != profile.pins.image:
