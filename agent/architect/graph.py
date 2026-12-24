@@ -13,7 +13,7 @@ from langgraph.graph import StateGraph
 from langgraph.prebuilt import ToolNode
 
 from agent.architect.models import ResearchEvaluation, ResearchStep
-from agent.architect.runtime import ArchitectRuntime, default_architect_runtime
+from agent.architect.runtime import ArchitectRuntime, InvalidPlanFormat, default_architect_runtime
 from agent.architect.state import SoftwareArchitectState
 from agent.architect.research_limits import (
     reached_research_limit, research_policy_update, research_tools_failed, validate_round_limit,
@@ -23,7 +23,7 @@ from agent.common.tool_message_renderer import render_tool_messages
 from agent.tools.codemap import codemap_tools
 from agent.tools.search import search_tools
 from agent.runtime import BudgetSnapshot, DurableBudgetBoundary, DurableCallResult
-from agent.runtime.budget import BudgetErrorCode
+from agent.runtime.budget import BudgetErrorCode, UsageStatus
 from agent.runtime.secrets import KnownSecretFilter
 from agent.runtime.trajectory import EventRecorder
 from agent.workspace import WorkspaceAccessPolicy, workspace_access_scope
@@ -212,9 +212,15 @@ def create_architect_workflow(
         if deadline_update:
             return deadline_update
         assert values is not None
+        if state.retry_plan:
+            values["output_format"] += "\nRegenerate one valid JSON plan with unique files and 1-32 steps per file."
         response = runtime.extract_implementation_plan(values)
         budget_update: dict[str, Any] = research_policy_update(state, research_round_limit)
         if budget_boundary is not None:
+            budget_update["retry_plan"] = (
+                not state.retry_plan and isinstance(response, InvalidPlanFormat)
+                and response.usage.status != UsageStatus.UNKNOWN
+            )
             response, captured = budget_boundary.capture_model(state, response)
             budget_update.update(captured)
             if response is None:
@@ -224,6 +230,7 @@ def create_architect_workflow(
     def request_values(state: SoftwareArchitectState, name: str) -> dict[str, Any]:
         if name == "extract_implementation_plan":
             return {
+                **({"correction": True} if state.retry_plan else {}),
                 "research_findings": render_observations(
                     state.implementation_research_scratchpad
                 ),
@@ -440,8 +447,9 @@ def create_architect_workflow(
         )
         workflow.add_conditional_edges(
             "settle_extract_implementation_plan",
-            lambda state: after_settle(state, "complete"),
-            {"complete": END, "end": END},
+            lambda state: "retry" if state.retry_plan and state.runtime_error_code == BudgetErrorCode.MODEL_OUTPUT_INVALID
+            else after_settle(state, "complete"),
+            {"retry": "reserve_extract_implementation_plan", "complete": END, "end": END},
         )
         return workflow.compile().with_config({"tags": ["research-agent-v4"]})
 

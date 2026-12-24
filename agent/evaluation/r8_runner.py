@@ -30,16 +30,15 @@ class _Allowance(httpx.BaseTransport):
     """One serial trial. Remaining money is fixed before opening the transport."""
 
     def __init__(self, root, remaining):
-        self.cap = SettledTrialTransport(open_transport(), root / "spend")
-        self.limit = min(remaining, TRIAL_LIMIT_MICROCNY)
+        self.cap = SettledTrialTransport(open_transport(), root / "spend",
+                                         r8_limit_microcny=min(remaining, TRIAL_LIMIT_MICROCNY))
         self.lock = threading.Lock()
         self.calls = []
 
     def handle_request(self, request):
         with self.lock:
             before = self.cap.summary()
-            if (before["unknown"] or before["requests"] >= MAX_REQUESTS
-                    or before["upper_microcny"] + RESERVE_MICROCNY > self.limit):
+            if before["unknown"] or before["requests"] >= MAX_REQUESTS:
                 raise ModelRequestRejected(BudgetErrorCode.MODEL_REQUEST_LIMIT_EXCEEDED, "R8_LIMIT")
             try:
                 response = self.cap.handle_request(request)

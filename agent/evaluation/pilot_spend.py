@@ -18,7 +18,7 @@ from agent.runtime.budget import BudgetErrorCode
 MAX_REQUESTS = 8
 INPUT_TOKENS = 49152
 OUTPUT_TOKENS = 2048
-RESERVE_MICROCNY = 114688
+RESERVE_MICROCNY = 2 * INPUT_TOKENS + 8 * OUTPUT_TOKENS
 MAX_RESPONSE_BYTES = 128 * 1024
 # Reviewed 2026-11-26: official pricing footnote keeps this legacy wire ID
 # callable at the same Flash rates. Preserve the requested ID; never rewrite it.
@@ -67,7 +67,7 @@ def _schema(value: object, depth: int = 0) -> bool:
     return False
 
 
-def _admit(request: httpx.Request) -> tuple[httpx.Request, str]:
+def _admit(request: httpx.Request) -> tuple[httpx.Request, str, int]:
     url = request.url
     if (request.method != "POST" or url.scheme != "https" or url.host != "api.deepseek.com"
             or url.port not in (None, 443) or url.raw_path != b"/chat/completions" or url.userinfo):
@@ -132,7 +132,8 @@ def _admit(request: httpx.Request) -> tuple[httpx.Request, str]:
         canonical = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
         # Frozen renderer: spaced JSON <=2B; role/normalization <=256/message;
         # fixed tool instructions and format headers <4096 bytes. No raw calls.
-        if len(canonical) > 16384 or 2 * len(canonical) + 256 * (len(messages) + 1) + 4096 > INPUT_TOKENS:
+        input_bound = 2 * len(canonical) + 256 * (len(messages) + 1) + 4096
+        if len(canonical) > 16384 or input_bound > INPUT_TOKENS:
             raise ValueError("input bound")
     except (ValueError, TypeError, KeyError, UnicodeError, RecursionError, httpx.RequestNotRead) as error:
         reason = (_REFUSAL_REASONS.get(str(error), "MALFORMED_INPUT")
@@ -142,13 +143,27 @@ def _admit(request: httpx.Request) -> tuple[httpx.Request, str]:
     headers = [(key, value) for key, value in request.headers.raw if key.lower() != b"content-length"]
     normalized = httpx.Request(request.method, request.url, content=canonical,
                                headers=headers, extensions=request.extensions)
-    return normalized, hashlib.sha256(canonical).hexdigest()
+    return normalized, hashlib.sha256(canonical).hexdigest(), input_bound
+
+
+def request_input_bound(request: httpx.Request) -> int:
+    """Price the same final envelope that the dispatch guard independently checks."""
+    return _admit(request)[2]
+
+
+def reservation_microcny(input_bound: int) -> int:
+    if type(input_bound) is not int or not 1 <= input_bound <= INPUT_TOKENS:
+        raise ValueError("Invalid input bound")
+    return 2 * input_bound + 8 * OUTPUT_TOKENS
 
 
 class CappedDeepSeekTransport(httpx.BaseTransport):
     """Gate every final HTTP dispatch; each instance owns a new trial ledger."""
 
-    def __init__(self, inner_transport: httpx.BaseTransport, ledger_path: str | Path):
+    def __init__(self, inner_transport: httpx.BaseTransport, ledger_path: str | Path, *,
+                 input_bound: int = INPUT_TOKENS):
+        self._reserve = reservation_microcny(input_bound)
+        self._input_bound = input_bound
         self._inner = inner_transport
         self._lock = threading.Lock()
         self._requests = self._settled = 0
@@ -157,8 +172,8 @@ class CappedDeepSeekTransport(httpx.BaseTransport):
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             self._writer = path.open("x", encoding="utf-8")
-            self._record("POLICY", max_requests=MAX_REQUESTS, reserve_microcny=RESERVE_MICROCNY,
-                         max_input_tokens=INPUT_TOKENS, max_output_tokens=OUTPUT_TOKENS)
+            self._record("POLICY", max_requests=MAX_REQUESTS, reserve_microcny=self._reserve,
+                         max_input_tokens=self._input_bound, max_output_tokens=OUTPUT_TOKENS)
         except OSError:
             if hasattr(self, "_writer"):
                 self._writer.close()
@@ -172,7 +187,7 @@ class CappedDeepSeekTransport(httpx.BaseTransport):
     def summary(self) -> dict:
         """Return metadata only; settled cost is a conservative known subtotal."""
         return {"currency": "CNY", "requests": self._requests,
-                "reserved_microcny": self._requests * RESERVE_MICROCNY,
+                "reserved_microcny": self._requests * self._reserve,
                 "settled_microcny": self._settled, "unknown": self._unknown,
                 "blocked": self._blocked, "max_requests": MAX_REQUESTS,
                 "hard_limit_microcny": 1000000}
@@ -188,7 +203,10 @@ class CappedDeepSeekTransport(httpx.BaseTransport):
                     BudgetErrorCode.MODEL_REQUEST_LIMIT_EXCEEDED, "PILOT_SPEND_LIMIT"
                 ) from None
             try:
-                request, digest = _admit(request)
+                request, digest, required = _admit(request)
+                if required > self._input_bound:
+                    raise ModelRequestRejected(BudgetErrorCode.MODEL_REQUEST_REJECTED,
+                                               "PILOT_REQUEST_REJECTED:INPUT_BOUND")
             except ModelRequestRejected as error:
                 reason = str(error).removeprefix("PILOT_REQUEST_REJECTED:")
                 if reason not in {*_REFUSAL_REASONS.values(), "HTTP_TARGET", "MALFORMED_INPUT"}:
@@ -203,7 +221,7 @@ class CappedDeepSeekTransport(httpx.BaseTransport):
             self._requests += 1
             try:
                 self._record("RESERVED", ordinal=self._requests, digest=digest,
-                             reserve_microcny=RESERVE_MICROCNY)
+                             reserve_microcny=self._reserve)
                 response = self._inner.handle_request(request)
                 try:
                     if not 200 <= response.status_code < 300:
@@ -225,7 +243,7 @@ class CappedDeepSeekTransport(httpx.BaseTransport):
                     if data.get("model") not in FLASH_WIRE_IDS or type(usage) is not dict:
                         raise ValueError("usage")
                     incoming, outgoing = usage.get("prompt_tokens"), usage.get("completion_tokens")
-                    if (type(incoming) is not int or not 0 <= incoming <= INPUT_TOKENS
+                    if (type(incoming) is not int or not 0 <= incoming <= self._input_bound
                             or type(outgoing) is not int or not 0 <= outgoing <= OUTPUT_TOKENS):
                         raise ValueError("usage bounds")
                     if "total_tokens" in usage and (type(usage["total_tokens"]) is not int

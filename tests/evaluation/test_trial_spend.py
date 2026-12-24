@@ -13,6 +13,83 @@ def body():
 
 
 class TrialSpendTests(unittest.TestCase):
+    def test_r8_exact_reservation_and_one_microcny_shortfall(self):
+        from agent.evaluation.trial_spend import SettledTrialTransport
+        payload = body()
+        payload["messages"][0]["content"] = "测量" * 80
+        size = len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode())
+        bound = 2 * size + 256 * 2 + 4096
+        reserve = 2 * bound + 8 * 2048
+        for delta in (0, -1):
+            calls = []
+            def provider(request):
+                calls.append(request)
+                return httpx.Response(200, json={"model":"deepseek-flash",
+                    "usage":{"prompt_tokens":bound, "completion_tokens":2048}})
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory) / "trial"
+                cap = SettledTrialTransport(httpx.MockTransport(provider), root, r8_limit_microcny=reserve+delta)
+                with httpx.Client(transport=cap) as client:
+                    if not delta:
+                        client.post("https://api.deepseek.com/chat/completions", json=payload)
+                    with self.assertRaises(ModelRequestRejected):
+                        client.post("https://api.deepseek.com/chat/completions", json=payload)
+                self.assertEqual(len(calls), 1 + delta)
+                self.assertEqual(cap.summary()["upper_microcny"], reserve if not delta else 0)
+                self.assertFalse(cap.summary()["unknown"])
+
+    def test_r8_max_envelope_and_small_followup_share_one_hard_cap(self):
+        from agent.evaluation.trial_spend import SettledTrialTransport
+        data = body()
+        data["messages"] = [dict(role="user", content="") for _ in range(32)]
+        size = len(json.dumps(data, separators=(",", ":")).encode())
+        data["messages"][0]["content"] = "x" * (16384 - size)
+        def provider(request):
+            count = 45312 if len(request.content) == 16384 else 100
+            return httpx.Response(200, json={"model": "deepseek-flash",
+                "usage": {"prompt_tokens": count, "completion_tokens": 2048}})
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "trial"
+            for invalid in (0, True, 200001):
+                with self.assertRaises(ValueError):
+                    SettledTrialTransport(httpx.MockTransport(provider), root, r8_limit_microcny=invalid)
+            cap = SettledTrialTransport(httpx.MockTransport(provider), root, r8_limit_microcny=200000)
+            with httpx.Client(transport=cap) as client:
+                url = "https://api.deepseek.com/chat/completions"
+                client.post(url, json=data)
+                self.assertEqual(cap.summary()["known_microcny"], 107008)
+                with self.assertRaises(ModelRequestRejected):
+                    client.post(url, json=data)
+                client.post(url, json=body())
+            self.assertEqual(cap.summary()["upper_microcny"], 123592)
+            self.assertEqual(cap.summary()["requests"], 2)
+
+    def test_r8_over_bound_is_unknown_and_never_releases_hold(self):
+        from agent.evaluation.trial_spend import SettledTrialTransport
+        size = len(json.dumps(body(), separators=(",", ":")).encode())
+        bound = 2 * size + 512 + 4096
+        calls = []
+        def provider(request):
+            calls.append(request)
+            return httpx.Response(200, json={"model":"deepseek-flash",
+                "usage":{"prompt_tokens":bound + 1, "completion_tokens":0}})
+        with tempfile.TemporaryDirectory() as directory:
+            cap = SettledTrialTransport(httpx.MockTransport(provider), Path(directory)/"trial",
+                                        r8_limit_microcny=100000)
+            with httpx.Client(transport=cap) as client:
+                url = "https://api.deepseek.com/chat/completions"
+                with self.assertRaises(httpx.TransportError):
+                    client.post(url, json=body())
+                blocked = cap.summary()
+                with self.assertRaisesRegex(httpx.TransportError, "TRIAL_UNKNOWN_STOP"):
+                    client.post(url, json=body())
+                self.assertEqual(cap.summary(), blocked)
+            self.assertEqual(len(calls), 1)
+            self.assertTrue(cap.summary()["unknown"])
+            self.assertEqual(cap.summary()["held_microcny"], 2 * bound + 8 * 2048)
+            self.assertEqual(cap.summary()["known_microcny"], 0)
+
+
     def test_twenty_known_settlements_fit_two_tenths_without_reusing_old_policy(self):
         from agent.evaluation.trial_spend import SettledTrialTransport
         calls = []

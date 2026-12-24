@@ -55,7 +55,7 @@ def _dependencies(config, profile, client, edits):
         )
 
     dependencies = build_repository_runtimes(
-        config.model, config.workspace_root, model_factory=factory, policy=profile.candidate_policy,
+        config.model, config.workspace_root, model_factory=factory, policy=profile.candidate_policy, json_plan=True,
     )
     original = dependencies.developer.edit_executor
     developer = replace(dependencies.developer, edit_executor=lambda: _MeasuredEditor(original(), edits))

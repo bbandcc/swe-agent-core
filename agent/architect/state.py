@@ -7,6 +7,7 @@ from agent.runtime.boundary import DurableBudgetState
 
 
 class SoftwareArchitectState(DurableBudgetState):
+    retry_plan: bool = Field(False, strict=True)
     hypothesis_attempts: int = Field(0, ge=0, strict=True)
     research_turns: int = Field(0, ge=0, strict=True)
     architect_research_policy: Optional[str] = Field(None, strict=True)

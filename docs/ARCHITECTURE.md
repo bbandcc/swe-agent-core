@@ -32,7 +32,7 @@ flowchart TD
 | **路径与工作区边界** | `agent/workspace/`：`WorkspacePathResolver`、`WorkspaceAccessPolicy` | 所有模型可调用的读写与检索工具统一经路径解析器；拒绝 `..`、越界绝对路径、符号链接、Windows junction 及祖先重解析点；POSIX 与 Windows 统一规范路径身份。 | 依赖操作系统路径语义，不宣称防范同权限宿主机恶意进程并发抢占。 |
 | **S2 外部验收与有限修复** | `agent/verification/`：`VerificationSpec`、`VerificationRunner`、`RepairPolicy`、`agent/outcome.py` | 验证命令仅接受外部注入的结构化 `argv`（`shell=False`、有限正超时、workspace 内 `cwd`）；基线与修改后跑同组检查；无检查显式为 `UNVERIFIED`；Windows 超时采用有界 PID 树终止 + Job Object 兜底；所有图终点封口为明确 `WorkflowOutcome`（`PENDING` 不得泄露到 END）。 | 默认原生路径保持 `RepairPolicy.REGRESSION_ONLY`；不把 timeout / 配置缺失 / 执行错误当作通过；不宣称完全消除 OS 进程创建竞态。 |
 | **S3 持久化、预算与安全** | `agent/runtime/`（`RunConfig`、`semantic_config_digest`、`KnownSecretFilter`）配合 `langgraph.checkpoint.sqlite.SqliteSaver` 与 `agent/editing/models.py:WriteIntent` | 运行目录与工作区强制不相交；启动/恢复前核验语义配置摘要并拒绝策略漂移；配置的美元费用上限、步数与墙钟限制；不确定外部结果触发 `STOP_ON_UNKNOWN` 不重放；已知凭据在轨迹与产物出口脱敏。 | 软件预算以模型供应商遵循公开协议与价目表为前提，保守估算不等同账单。 |
-| **S4 有界检索与 R7 控制** | `agent/tools/`、`agent/common/tool_message_renderer.py`、`agent/architect/runtime.py`、`agent/developer/runtime.py` | 有界字面搜索 + 版本化 cursor、tree-sitter 多语言符号子集、目标文件 working 视图；R7 新增确定性历史观测折叠（`last_n_observations`）、可配置研究轮次（`research_round_limit`）、单文件事务内局部自纠（`local_retry_limit`）与可选有界 F2P 修复（`BOUNDED_F2P_FEEDBACK`），完整原始事件仍落盘不篡改。 | 默认保留全部观测、沿用图的研究轮次、局部重试为 0，仅修复回归；真实模型解决率与 Token 收益仍待 R8 单变量对照实验验证。 |
+| **S4 有界检索与 R7 控制** | `agent/tools/`、`agent/common/tool_message_renderer.py`、`agent/architect/runtime.py`、`agent/developer/runtime.py` | 有界字面搜索 + 版本化 cursor、tree-sitter 多语言符号子集、目标文件 working 视图；R7 新增确定性历史观测折叠（`last_n_observations`）、可配置研究轮次（`research_round_limit`）、单文件事务内局部自纠（`local_retry_limit`）与可选有界 F2P 修复（`BOUNDED_F2P_FEEDBACK`），完整原始事件仍落盘不篡改。 | 默认保留全部观测、沿用图的研究轮次、局部重试为 0，仅修复回归；R8 阶段 A 实测五档均 0/4 且 `C1`–`C4` 费用高 26%–28%，按证据继续保持默认关闭，待修复离线瓶颈后复测。 |
 | **S5 / R6 封闭原生评测** | `agent/evaluation/`：`NoTlsRunnerProfile`、`GenericNoTlsNativeRunner`、`NativeAdmission`、`NativeBaselineErrorPolicy`、`native_xarray4094.py` | 用封闭声明式 profile 替代逐题复制 runner，顶层 `agent/graph.py` 零单题硬编码；16 个 NoTLS profile 统一走 `SEALABLE_NOTLS_PROFILES` / `seal_terminal` 图终态封口；无通用 `trusted=True` 开关；容器 `--network none --read-only --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges`，且不含 gold patch 或凭据。 | 协作式 Docker 研究容器不冒充防伪多租户沙箱；Mock / 金补丁闭环不等同真实模型成绩；旧 Windows AppContainer 六入口保持代码级提前拒绝。 |
 
 ---
@@ -45,7 +45,7 @@ flowchart TD
 
 ## 3. 真实工程排错与架构演进复盘（来自实际提交与失败原件）
 
-本项目保留全部历史失败与退化原件，以下 5 个典型工程案例体现了“先用实证暴露根因，再用确定性约束收口”的方法论：
+本项目保留全部历史失败与退化原件，以下 6 个典型工程案例体现了“先用实证暴露根因，再用确定性约束收口”的方法论：
 
 1. **`django__django-13768` 6,510 条目目录树导致租约超时（727.42s 失败 → 770.2s 双次通过）**
    - **现象**：首次真机 Docker 闭环在 `lease_limit_seconds=600` 下触发 `cleanup_seal_failed`（失败原件永久保留在本地 `R6_REAL_DOCKER_CLOSURE_REPORT.json` 的 `prior_failed_control_preserved`）。
@@ -63,6 +63,10 @@ flowchart TD
 5. **Windows AppContainer A3 hardlink/DACL 缺陷主动撤回**
    - **现象**：隔离矩阵实测发现 A3 hardlink/DACL 安全缺陷。
    - **决策**：不掩盖、不降级断言，直接在代码中对六大旧 Windows AppContainer 入口做提前拒绝，将独立 Windows 实验室恢复后置为独立专题，避免污染 Linux 生产主线与 CI 信号。
+6. **R8 阶段 A 真实模型五档对照（21 题、`¥1.378520`）暴露的两项实证瓶颈**
+   - **现象**：首次在 `e2871f3` 实跑 `C0` 时发现单题触限误中止整档（立即停跑并保留原件 `¥0.089410`，`ae5aca8` 最小修复并通过双平台 CI `51321975911`）；完整复跑 `C0`–`C4`（20/20 `COMPLETED`、`CLEANED/owner_sealed`、零基建故障、零错误接受）后，五档 `resolved` 均为 `0/4` 且 `C1`–`C4` 费用高于 `C0` 26%–28%。
+   - **根因**：① `TRIAL_LIMIT_MICROCNY`（`¥0.20`）扣除单请求保守预留 `RESERVE_MICROCNY`（`¥0.114688`）后每题仅能花 `¥0.085312`，12/20 题未进入 post 验证或 `C4` F2P 修复即熔断；② 5/20 题在 4–6 请求即因 `model_output_invalid` 提前终止；③ 3/20 题被 S1 原子编辑护栏拒收且未破坏 P2P。
+   - **决策**：拒绝盲目默认开启 R7a–R7d，暂缓阶段 B 16 槽消耗，先离线攻克结构化输出稳定性和保守预留/单题额度配比两项根因。
 
 ---
 
@@ -84,10 +88,10 @@ uv run --locked python -m compileall -q agent tests
 
 ---
 
-## 5. 三类结论严格分界（截至 2026-12-22）
+## 5. 三类结论严格分界（截至 2026-12-23）
 
 | 结论类别 | 当前可证实事实 |
 | :--- | :--- |
-| **源码已确认** | S1–S5 核心闭环、R6 声明式执行器收敛（20/20 固定 SWE-bench 基准全覆盖，零顶层单题硬编码）、R7a–R7d 四项离线机制均已落盘并通过代码级隔离约束。 |
-| **测试已验证** | `f66c51a` 的本地双套件均覆盖 175 个目标（各 1,244 通过/22 跳过/0 失败），独立 wheel 冒烟 2/2 通过；修复 Windows 8.3 短路径夹具（`7c7bcf8`）后的脱敏公开快照 [`3e6b457`](https://github.com/bbandcc/swe-agent-core/commit/3e6b457c8d293538ed37a1e18f6f5009d256ae08) 已通过 GitHub Actions Ubuntu + Windows 双平台托管 CI [`51007684212`](https://github.com/bbandcc/swe-agent-core/actions/runs/51007684212)（`17m 13s`，0 失败），详见[验证状态](STATUS.md)。此前 7 题与 R6.3 的 13 题累计覆盖 **20/20**，R6.3 全部 **13/13 题**已在本地 Linux Docker `29.8.2` 通过真实生产图 + SQLite + `owner_sealed` 终态清理闭环（0 付费模型请求）；自定义 3×3（7/9）与 3×1（3/3）及 SymPy 20590 独立复测（1/1）均与 20 题无提示基准分母严格隔离。 |
-| **仍待实验 / 未完成** | ① 原 4 元 20 题账本仍为 4 槽已占（3 题实调、0/3 解决）、16 槽未用；② R7a–R7d 对真实模型解决率与 Token 成本的影响仍待 R8 单变量对照实验实测（需用户预算授权）；③ 独立 Windows 实验室隔离安全恢复继续后置；④ `51007684212` 原始双平台日志文本待限流重置后补拉归档。 |
+| **源码已确认** | S1–S5 核心闭环、R6 声明式执行器收敛（20/20 固定 SWE-bench 基准全覆盖，零顶层单题硬编码）、R7a–R7d 四项离线机制及 R8 单臂对照派发器（`525a8e5` / `ae5aca8`）均已落盘并通过代码级隔离约束。 |
+| **测试已验证** | 脱敏公开快照 [`e263146`](https://github.com/bbandcc/swe-agent-core/commit/e2631460b2a759e6c4c58cefa2aab20f2db3358d)（对应 `ae5aca8`）已通过 GitHub Actions Ubuntu + Windows 双平台托管 CI [`51321975911`](https://github.com/bbandcc/swe-agent-core/actions/runs/51321975911)（`ubuntu-latest` `8m 38s` + `windows-latest` `16m 58s`，0 失败），前序 `51296350101` 与 `51007684212`（含原始字节日志归档）亦双平台通过，详见[验证状态](STATUS.md)。此前 7 题与 R6.3 的 13 题累计覆盖 **20/20**，R6.3 全部 **13/13 题**已在本地 Linux Docker `29.8.2` 通过真实生产图 + SQLite + `owner_sealed` 终态清理闭环（0 付费模型请求）。R8 阶段 A 独立 4 题五档真实模型对照（`C0`–`C4`，`ae5aca8` 20/20 `COMPLETED` + `e2871f3` 保留首轮 1/4，累计 21 题 / 206 请求 / 峰值保守估算 `¥1.378520`）达成 `21/21 CLEANED/owner_sealed` 与零基建故障，但五档 `resolved` 均为 `0/4`，据此继续保持 R7a–R7d 默认关闭。 |
+| **仍待实验 / 未完成** | ① 离线修复阶段 A 实测暴露的两大瓶颈（12/20 题单题有效预算 `¥0.085312` 熔断、5/20 题 `model_output_invalid`）；② 原 4 元 20 题账本仍为 4 槽已占（3 题实调、0/3 解决，SHA-256 `5d409781...` 未变）、16 槽未用，待瓶颈修复并重验后再决策阶段 B；③ 独立 Windows 实验室隔离安全恢复继续后置。 |

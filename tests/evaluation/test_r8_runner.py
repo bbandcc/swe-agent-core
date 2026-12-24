@@ -120,24 +120,32 @@ class R8RunnerTests(unittest.TestCase):
         self.assertEqual(report["api_requests"], 1)
         self.assertEqual(report["usage_coverage"], 0)
         self.assertEqual(report["conservative_cny"], "UNKNOWN")
-        self.assertEqual(report["held_microcny"], 114688)
+        wire = self.calls[0].content
+        expected = 4 * len(wire) + 512 * (len(json.loads(wire)["messages"]) + 1) + 24576
+        self.assertEqual(report["held_microcny"], expected)
         self.assertEqual(self.invoke()["reason"], "invalid_cohort")
         self.assertEqual(json.loads((self.out / "summary.json").read_bytes()), json.loads(json.dumps(report)))
 
-    def test_cohort_reserve_stops_before_second_request(self):
-        self.replies = iter([("ResearchStep", {"reasoning":"inspect", "hypothesis":"check solve"})])
+    def test_cohort_allows_smaller_reservations_until_balance_too_low(self):
+        self.replies = self.panel_replies()
+        self.usage = {"prompt_tokens": 3200, "completion_tokens": 2000, "total_tokens": 5200}
         report = self.invoke(budget="0.114688")
         self.assertEqual(report["stop_reason"], "budget_exhausted", report)
-        self.assertEqual(report["api_requests"], 1)
-        self.assertEqual(report["conservative_cny"], "0.00026")
+        self.assertIn(report["api_requests"], (3, 4))
+        self.assertEqual(report["started"], 1)
+        self.assertEqual(report["held_microcny"], 0)
+        self.assertEqual(report["conservative_cny"], {3: "0.0672", 4: "0.0896"}[report["api_requests"]])
 
-    def test_panel_with_repair_binds_real_receipts(self):
+    def panel_replies(self, invalid=()):
         def replies():
-            for pins, _ in PANEL:
+            for index, (pins, _) in enumerate(PANEL):
                 package = REVIEWED_RUNNER_PROFILES[pins.key].candidate_policy.editable_prefixes[0]
                 yield ("ResearchStep", {"reasoning":"inspect", "hypothesis":"check solve"})
                 yield ("ResearchEvaluation", {"reasoning":"yes", "is_valid":True})
                 yield "update solve"
+                if invalid:
+                    bad = invalid[index].replace("PACKAGE", package)
+                    yield bad
                 yield json.dumps({"tasks":[{"file_path": package + "/core.py", "logical_task":"solve",
                                              "atomic_tasks":[{"atomic_task":"update solve"}]}]})
                 for old in (1, 2):
@@ -145,7 +153,138 @@ class R8RunnerTests(unittest.TestCase):
                     yield f"<<<<<<< SEARCH\n    return {old}\n=======\n    return {old+1}\n>>>>>>> REPLACE"
         from agent.evaluation.r8_controls import PANEL
         from agent.evaluation.native_generic_runner import REVIEWED_RUNNER_PROFILES
+        return replies()
+
+    def test_plan_format_correction(self):
+        task = dict(file_path="PACKAGE/core.py", logical_task="solve", atomic_tasks=[dict(atomic_task="edit")])
+        self.replies = self.panel_replies([
+            json.dumps(dict(tasks=[task, task])),
+            json.dumps(dict(tasks=[dict(task, atomic_tasks=[])])),
+            '{"tasks": "broken "quote""}',
+            'null',
+        ])
+        report = self.invoke("C4")
+        self.assertEqual(report["resolved"], 4)
+        self.assertEqual(report["api_requests"], 36)
+        plans = [json.loads(r.content) for r in self.calls if b'response_format' in r.content]
+        self.assertEqual([r["response_format"] for r in plans], [{"type": "json_object"}] * 8)
+        for retry in plans[1::2]:
+            self.assertIn("Regenerate", retry["messages"][-1]["content"])
+
+    def test_plan_correction_is_bounded_and_scope_is_terminal(self):
+        def replies():
+            for bad in ('null', '{"tasks":[{"file_path":"../outside.py","logical_task":"solve",'
+                                 '"atomic_tasks":[{"atomic_task":"edit"}]}]}') * 2:
+                yield ("ResearchStep", {"reasoning":"inspect", "hypothesis":"check solve"})
+                yield ("ResearchEvaluation", {"reasoning":"yes", "is_valid":True})
+                yield "review"
+                yield bad
+                if bad == 'null':
+                    yield 'null'
         self.replies = replies()
+        report = self.invoke()
+        self.assertEqual([len(t["requests"]) for t in report["trials"]], [5, 4, 5, 4])
+        self.assertEqual(report["resolved"], 0)
+
+    def test_unknown_plan_usage_stops_without_correction_and_preserves_hold(self):
+        self.replies = self.panel_replies(["null"] * 4)
+
+        def unknown_plan(request):
+            if b'"response_format"' in request.content:
+                self.usage = {}
+            return self.provider(request)
+
+        with patch("agent.evaluation.r8_runner.open_transport",
+                   return_value=httpx.MockTransport(unknown_plan)):
+            report = self.invoke()
+        self.assertEqual((report["status"], report["stop_reason"]), ("STOPPED", "unknown_spend"))
+        self.assertEqual((report["started"], report["api_requests"], len(self.calls)), (1, 4, 4))
+        wire = self.calls[-1].content
+        hold = 4 * len(wire) + 512 * (len(json.loads(wire)["messages"]) + 1) + 24576
+        self.assertEqual(report["held_microcny"], hold)
+        self.assertEqual(report["trials"][0]["requests"][-1]["conservative_cny"], "UNKNOWN")
+
+    def test_plan_correction_stops_at_budget_or_deadline(self):
+        from agent.runtime.durable import start_run
+        from agent.runtime.trajectory import JsonlEventSink
+
+        append_event = JsonlEventSink.append_once
+
+        for reason in ("model_request_limit_exceeded", "deadline_exceeded"):
+            with self.subTest(reason=reason):
+                self.out = self.root / reason
+                self.calls.clear()
+                self.replies = self.panel_replies(["null"] * 4)
+                expensive = reason == "model_request_limit_exceeded"
+                incoming, outgoing = (1000, 2000) if expensive else (50, 20)
+                self.usage = {"prompt_tokens": incoming, "completion_tokens": outgoing,
+                              "total_tokens": incoming + outgoing}
+                now = 0.0
+
+                def expire_after_invalid_plan(sink, event):
+                    nonlocal now
+                    result = append_event(sink, event)
+                    # Advance after capture so expiry applies to correction admission.
+                    if not expensive and event.event_type == "model" and (
+                        event.error or {}
+                    ).get("code") == "model_output_invalid":
+                        now = 1200.0
+                    return result
+
+                def start_with_clock(*args, **kwargs):
+                    return start_run(*args, **kwargs, clock=lambda: now)
+
+                with patch("agent.evaluation.r8_native.start_run", side_effect=start_with_clock), patch.object(
+                    JsonlEventSink, "append_once", expire_after_invalid_plan
+                ):
+                    report = self.invoke(budget="0.114688")
+                self.assertEqual((report["status"], report["stop_reason"]), ("STOPPED", "budget_exhausted"))
+                self.assertEqual((report["started"], report["api_requests"], len(self.calls)), (1, 4, 4))
+                self.assertIn(b'"response_format"', self.calls[-1].content)
+                trial = report["trials"][0]
+                self.assertEqual(trial["reason"], reason)
+                self.assertFalse(trial["graph_completed"])
+                self.assertFalse(trial["resolved"])
+                self.assertEqual(report["held_microcny"], 0)
+
+    def test_strict_plan_json_rejects_duplicate_keys_and_nonfinite_values(self):
+        valid = ('{"tasks":[{"file_path":"PACKAGE/core.py","logical_task":"solve",'
+                 '"atomic_tasks":[{"atomic_task":"edit"}]}]')
+        self.replies = self.panel_replies([
+            '{"tasks":[],' + valid[1:] + '}',
+            valid + ',"unused":NaN}',
+            valid + ',"unused":Infinity}',
+            valid + ',"unused":-Infinity}',
+        ])
+        report = self.invoke("C4")
+        self.assertEqual((report["status"], report["resolved"], report["api_requests"]),
+                         ("COMPLETED", 4, 36))
+        plans = [json.loads(r.content) for r in self.calls if b'"response_format"' in r.content]
+        self.assertEqual(len(plans), 8)
+        self.assertTrue(all("Regenerate" in plan["messages"][-1]["content"] for plan in plans[1::2]))
+
+    def test_invalid_plan_scope_is_unresolved_and_reports_native_audit_failure(self):
+        invalid = ('{"tasks":[{"file_path":"../outside.py","logical_task":"solve",'
+                   '"atomic_tasks":[{"atomic_task":"edit"}]}]}')
+        self.replies = iter([
+            ("ResearchStep", {"reasoning": "inspect", "hypothesis": "check solve"}),
+            ("ResearchEvaluation", {"reasoning": "yes", "is_valid": True}),
+            "review",
+            invalid,
+        ] * 4)
+        report = self.invoke()
+        self.assertEqual((report["status"], report["resolved"], report["api_requests"]),
+                         ("COMPLETED", 0, 16))
+        for trial in report["trials"]:
+            self.assertEqual(trial["state"], "finished")
+            self.assertEqual(trial["reason"], "model_output_invalid")
+            self.assertEqual(trial["audit_issues"], ("native_audit_inputs_invalid",))
+            self.assertEqual(trial["cleanup"], "CLEANED")
+            for field in ("graph_completed", "accepted", "audited", "resolved"):
+                self.assertFalse(trial[field], field)
+
+    def test_panel_with_repair_binds_real_receipts(self):
+        self.replies = self.panel_replies()
         report = self.invoke("C4")
         self.assertEqual(report["resolved"], 4, report)
         self.assertEqual(report["repair_converted"], 4)
@@ -175,21 +314,22 @@ class R8RunnerTests(unittest.TestCase):
         self.assertEqual(len(identities), 5)
 
     def limited_trials(self, budget):
-        # One request settles at ¥0.089410. A second reservation exceeds ¥0.20.
+        # Isolate the per-trial request stop from the arm balance check.
         self.replies = iter([("ResearchStep", {"reasoning": "inspect", "hypothesis": "check solve"})] * 4)
-        self.usage = {"prompt_tokens": 44701, "completion_tokens": 1, "total_tokens": 44702}
-        return self.invoke(budget=budget)
+        self.usage = {"prompt_tokens": 2000, "completion_tokens": 2000, "total_tokens": 4000}
+        with patch("agent.evaluation.trial_spend.MAX_REQUESTS", 1):
+            return self.invoke(budget=budget)
 
     def test_single_trial_cap_independent_of_cohort(self):
         report = self.limited_trials("0.40")
         self.assertIsNone(report["stop_reason"])
         self.assertEqual(report["started"], 4)
         self.assertEqual([len(row["requests"]) for row in report["trials"]], [1, 1, 1, 1])
-        self.assertEqual(report["conservative_cny"], "0.35764")
+        self.assertEqual(report["conservative_cny"], "0.08")
 
     def test_next_trial_requires_one_full_reservation(self):
-        # After task one, ¥0.114688 is enough. One micro-CNY less is not.
-        for budget, started in (("0.204098", 2), ("0.204097", 1)):
+        # The next trial starts at exactly 114,688 micro-CNY remaining.
+        for budget, started in (("0.134688", 2), ("0.134687", 1)):
             with self.subTest(budget=budget):
                 self.out = self.root / budget
                 report = self.limited_trials(budget)

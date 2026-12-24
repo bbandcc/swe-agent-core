@@ -3,6 +3,7 @@
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
+import json
 from typing import Any
 
 from langchain_core.output_parsers import JsonOutputParser
@@ -13,6 +14,7 @@ from agent.common.workspace_tree_evidence import render_workspace_tree_evidence
 from agent.common.entities import ImplementationPlan
 from agent.config import build_chat_model
 from agent.config import ModelSettings
+from agent.runtime.budget import BudgetErrorCode
 from agent.runtime.calls import (
     ModelCallResult,
     capture_model_exception,
@@ -31,6 +33,25 @@ from agent.tools.write import get_files_structure
 from helpers.prompts import markdown_to_prompt_template
 
 RunnableInput = dict[str, Any]
+
+
+class InvalidPlanFormat(ModelCallResult[None]):
+    """Only a settled, structurally invalid plan may be regenerated."""
+
+    @classmethod
+    def rejected(cls, result, reason):
+        return cls(None, result.usage, result.response_digest, reason, BudgetErrorCode.MODEL_OUTPUT_INVALID)
+
+
+def _reject_constant(value):
+    raise ValueError("Invalid JSON constant")
+
+
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate JSON field")
+    return fields
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +129,7 @@ def durable_architect_runtime(
     model_factory: Callable[..., Any] | None = None,
     research_tools: Sequence[BaseTool] | None = None,
     load_codebase_structure: Callable[[], str] | None = None,
+    json_plan: bool = False,
 ) -> ArchitectRuntime:
     """Retain raw usage; optionally inject a bounded model and matching tools.
 
@@ -169,13 +191,24 @@ def durable_architect_runtime(
         return capture_model_result(result["parsed"], result["raw"], pricing)
 
     def invoke_extract(values):
-        runnable = extract_prompt | model_for(values)
+        model = model_for(values)
+        if json_plan:
+            model = model.bind(response_format={"type": "json_object"})
+        runnable = extract_prompt | model
         raw = invoke_model(lambda: runnable.invoke(values))
         if isinstance(raw, ModelCallResult):
             return raw
         try:
-            parsed = ImplementationPlan(**parser.invoke(raw))
+            if json_plan:
+                # Never repair a partial object or accept fenced prose as a plan.
+                data = json.loads(raw.content, object_pairs_hook=_unique_fields, parse_constant=_reject_constant)
+                parsed = ImplementationPlan(**data)
+            else:
+                parsed = ImplementationPlan(**parser.invoke(raw))
         except Exception as error:
+            if json_plan and isinstance(error, (TypeError, ValueError, RecursionError)):
+                reason = "Invalid plan JSON or schema."
+                return InvalidPlanFormat.rejected(capture_model_failure(raw, pricing, reason), reason)
             return capture_model_failure(raw, pricing, error)
         return capture_model_result(parsed, raw, pricing)
 

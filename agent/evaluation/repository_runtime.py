@@ -8,7 +8,7 @@ from collections.abc import Callable
 
 from langchain_core.messages import BaseMessage
 
-from agent.architect.runtime import ArchitectRuntime, durable_architect_runtime
+from agent.architect.runtime import ArchitectRuntime, InvalidPlanFormat, durable_architect_runtime
 from agent.developer.runtime import DeveloperRuntime, durable_developer_runtime
 from agent.evaluation.repository_candidate import CandidatePolicy
 from agent.evaluation.repository_scope import MAX_SCOPE_BYTES, inject_repository_scope
@@ -116,7 +116,7 @@ def _view(values: dict) -> dict:
 def build_repository_runtimes(settings, workspace_root: Path, *, model_factory,
                               policy: CandidatePolicy = CandidatePolicy(), pricing=None,
                               secret_filter=None, access_policy: WorkspaceAccessPolicy | None = None,
-                              model_request_timeout_seconds: float = 45.0) -> RepositoryRuntimes:
+                              model_request_timeout_seconds: float = 45.0, json_plan: bool = False) -> RepositoryRuntimes:
     """Create lazy model seams; caller supplies the final guarded HTTP client.
 
     Partial views affect only model inputs; S1 receives the original working
@@ -142,12 +142,18 @@ def build_repository_runtimes(settings, workspace_root: Path, *, model_factory,
     common = dict(model_factory=factory, research_tools=tools, load_codebase_structure=structure,
                   model_request_timeout_seconds=model_request_timeout_seconds,
                   model_retry_policy=ModelRetryPolicy(max_attempts=1))
-    architect = durable_architect_runtime(settings, 2048, pricing, **common)
+    architect = durable_architect_runtime(settings, 2048, pricing, json_plan=json_plan, **common)
     developer = durable_developer_runtime(settings, 2048, pricing, workspace_root=workspace_root,
         secret_filter=secret_filter, access_policy=access, **common)
     def guarded(call, *, validate_plan=False):
         def invoke(values):
             try:
+                if validate_plan and json_plan:
+                    values = {**values, "output_format": values["output_format"] + (
+                        "\nReturn exactly one JSON object without fences. Escape embedded quotes. "
+                        "Use 1-32 unique workspace-relative files within the editable prefixes. "
+                        "Group all edits per file into ONE task with 1-32 nonempty atomic_tasks."
+                    )}
                 projected = _view(inject_repository_scope(values,policy,access))
             except (ContextBudgetError, TypeError, ValueError, UnicodeError) as error:
                 reason = _INPUT_REFUSALS.get(str(error), "INVALID_MODEL_VIEW")
@@ -159,8 +165,10 @@ def build_repository_runtimes(settings, workspace_root: Path, *, model_factory,
                 validation = validate_repository_plan(response.value, workspace_root, policy, access)
                 if not validation.allowed:
                     index = validation.task_index if validation.task_index is not None else 'none'
-                    return replace(response, value=None,
-                        error=f'Repository plan rejected: reason={validation.reason_code}; task_index={index}.',
+                    reason = f'Repository plan rejected: reason={validation.reason_code}; task_index={index}.'
+                    if json_plan and validation.reason_code in {"duplicate_path", "atomic_task_count"}:
+                        return InvalidPlanFormat.rejected(response, reason)
+                    return replace(response, value=None, error=reason,
                         error_code=BudgetErrorCode.MODEL_OUTPUT_INVALID)
             return response
         return invoke

@@ -12,7 +12,9 @@ import threading
 
 import httpx
 
-from agent.evaluation.pilot_spend import CappedDeepSeekTransport, RESERVE_MICROCNY
+from agent.evaluation.pilot_spend import (
+    CappedDeepSeekTransport, INPUT_TOKENS, request_input_bound, reservation_microcny,
+)
 from agent.runtime.budget import BudgetErrorCode
 from agent.runtime.calls import ModelRequestRejected
 
@@ -35,7 +37,12 @@ class _BorrowedTransport(httpx.BaseTransport):
 class SettledTrialTransport(httpx.BaseTransport):
     """Serial, once-only allowance; keep every per-request reservation receipt."""
 
-    def __init__(self, inner: httpx.BaseTransport, directory: Path):
+    def __init__(self, inner: httpx.BaseTransport, directory: Path, *, r8_limit_microcny: int | None = None):
+        self._r8 = r8_limit_microcny is not None
+        self._limit = r8_limit_microcny if self._r8 else TRIAL_LIMIT_MICROCNY
+        if type(self._limit) is not int or not 1 <= self._limit <= TRIAL_LIMIT_MICROCNY:
+            raise ValueError("Invalid R8 trial allowance")
+        self._policy = "r8-envelope-cny-v1" if self._r8 else POLICY_ID
         self._directory = Path(directory)
         self._directory.mkdir(parents=True, exist_ok=False)
         self._writer = (self._directory / "trial.jsonl").open("x", encoding="utf-8")
@@ -43,7 +50,7 @@ class SettledTrialTransport(httpx.BaseTransport):
         self._known = self._held = self._requests = self._attempts = 0
         self._unknown = self._closed = False
         try:
-            self._record("POLICY", policy_id=POLICY_ID, limit_microcny=TRIAL_LIMIT_MICROCNY, max_requests=MAX_REQUESTS,
+            self._record("POLICY", policy_id=self._policy, limit_microcny=self._limit, max_requests=MAX_REQUESTS,
                          settlement_release="known_only", automatic_resume=False)
         except BaseException:
             self._writer.close()
@@ -55,9 +62,9 @@ class SettledTrialTransport(httpx.BaseTransport):
         os.fsync(self._writer.fileno())
 
     def summary(self):
-        return {"policy_id": POLICY_ID, "currency": "CNY", "requests": self._requests, "known_microcny": self._known,
+        return {"policy_id": self._policy, "currency": "CNY", "requests": self._requests, "known_microcny": self._known,
                 "held_microcny": self._held, "upper_microcny": self._known + self._held,
-                "limit_microcny": TRIAL_LIMIT_MICROCNY, "unknown": self._unknown,
+                "limit_microcny": self._limit, "unknown": self._unknown,
                 "max_requests": MAX_REQUESTS, "automatic_resume": False}
 
     def handle_request(self, request):
@@ -67,13 +74,22 @@ class SettledTrialTransport(httpx.BaseTransport):
         try:
             if self._unknown:
                 raise httpx.TransportError("TRIAL_UNKNOWN_STOP")
-            if self._closed or self._attempts >= MAX_REQUESTS or self._known + RESERVE_MICROCNY > TRIAL_LIMIT_MICROCNY:
+            if self._closed or self._attempts >= MAX_REQUESTS:
+                raise ModelRequestRejected(BudgetErrorCode.MODEL_REQUEST_LIMIT_EXCEEDED, "TRIAL_ALLOWANCE_EXHAUSTED")
+            try:
+                bound = request_input_bound(request) if self._r8 else INPUT_TOKENS
+            except ModelRequestRejected:
+                self._attempts += 1
+                self._record("REJECTED_NOT_DISPATCHED", attempt=self._attempts, released_microcny=0)
+                raise
+            reserve = reservation_microcny(bound)
+            if self._known + reserve > self._limit:
                 raise ModelRequestRejected(BudgetErrorCode.MODEL_REQUEST_LIMIT_EXCEEDED, "TRIAL_ALLOWANCE_EXHAUSTED")
             self._attempts += 1
             requests_before = self._requests
             child = CappedDeepSeekTransport(_BorrowedTransport(self._inner),
-                                           self._directory / f"request-{self._attempts:03}.jsonl")
-            self._held = RESERVE_MICROCNY
+                                           self._directory / f"request-{self._attempts:03}.jsonl", input_bound=bound)
+            self._held = reserve
             try:
                 self._record("RESERVED", attempt=self._attempts, microcny=self._held)
                 response = child.handle_request(request)
