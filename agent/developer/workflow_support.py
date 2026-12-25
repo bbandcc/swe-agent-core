@@ -1,7 +1,10 @@
 """Deterministic validation, routing, and message adaptation for Developer."""
 
+from bisect import bisect_right
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 import json
+import re
 from typing import Any
 
 from langchain_core.messages import AIMessage, AnyMessage
@@ -9,7 +12,10 @@ from langgraph.constants import END
 
 from agent.common.entities import PlanStatus
 from agent.common.tool_message_renderer import render_tool_messages
-from agent.developer.editing import canonical_plan_path
+from agent.developer.editing import (
+    canonical_plan_path,
+    extract_search_replace_old_text,
+)
 from agent.developer.state import (
     DeveloperErrorCode,
     DeveloperStatus,
@@ -22,6 +28,13 @@ from agent.runtime.secrets import SENSITIVE_DATA_MESSAGE
 
 _PSEUDO_TOOL_CALL_MARKER = "[UNTRUSTED TOOL CALL]"
 _LOCAL_EDIT_EXCERPT_MAX_CHARS = 1200
+_MAX_AMBIGUOUS_MATCH_LINES = 5
+_ENCLOSING_HEADER_RE = re.compile(
+    r"^([ \t]*)(?:async[ \t]+def|def|class)[ \t]+\S"
+)
+_DEFAULT_NOOP_MESSAGE = (
+    "The proposal does not change the working copy (net-zero NOOP transaction)."
+)
 _TOOL_CALL_METADATA_KEYS = frozenset({"tool_calls", "function_call"})
 
 
@@ -51,6 +64,9 @@ def start_implementing(state: SoftwareDeveloperState) -> dict[str, Any]:
         "pending_write": None,
         "last_recovery_result": None,
         "last_edit_result": None,
+        "local_retries": 0,
+        "local_error": None,
+        "local_error_context": None,
         "developer_status": (
             DeveloperStatus.FAILED if error is not None else status
         ),
@@ -259,7 +275,7 @@ def select_local_edit_excerpt(
     *,
     max_chars: int = _LOCAL_EDIT_EXCERPT_MAX_CHARS,
 ) -> str:
-    """Return a bounded excerpt centered on the latest target-file read/search clue."""
+    """Return a bounded excerpt anchored on the latest target-file read/search clue."""
     if not working_content or max_chars <= 0:
         return ""
     if len(working_content) <= max_chars:
@@ -267,14 +283,227 @@ def select_local_edit_excerpt(
     target_key = canonical_plan_path(target_path)
     if target_key is None:
         return working_content[:max_chars]
-    center = _latest_target_center_char(
-        working_content, target_key, research_messages
+    raw_start = _latest_target_window_start(
+        working_content,
+        target_key,
+        research_messages,
+        max_chars=max_chars,
     )
-    if center is None:
+    if raw_start is None:
         return working_content[:max_chars]
-    half = max_chars // 2
-    start = max(0, min(center - half, len(working_content) - max_chars))
+    start = max(0, min(raw_start, len(working_content) - max_chars))
     return working_content[start : start + max_chars]
+
+
+def _uniform_line_ending(text: str) -> str | None:
+    without_crlf = text.replace("\r\n", "")
+    has_crlf = "\r\n" in text
+    has_lf = "\n" in without_crlf
+    has_cr = "\r" in without_crlf
+    if sum((has_crlf, has_lf, has_cr)) > 1:
+        return None
+    if has_crlf:
+        return "\r\n"
+    if has_cr:
+        return "\r"
+    return "\n"
+
+
+def _indent_width(line: str) -> int:
+    stripped = line.lstrip(" \t")
+    return len(line[: len(line) - len(stripped)].expandtabs(4))
+
+
+def _enclosing_scope_indices(
+    raw_lines: Sequence[str], match_idx: int
+) -> list[int]:
+    """Return enclosing outer-to-inner class/def line indices for a match line."""
+    if not raw_lines or not (0 <= match_idx < len(raw_lines)):
+        return []
+    anchor_indent = 0
+    found_anchor = False
+    for probe in range(match_idx, min(len(raw_lines), match_idx + 5)):
+        if raw_lines[probe].strip():
+            anchor_indent = _indent_width(raw_lines[probe])
+            found_anchor = True
+            break
+    if not found_anchor:
+        for probe in range(match_idx - 1, -1, -1):
+            if raw_lines[probe].strip():
+                anchor_indent = _indent_width(raw_lines[probe])
+                break
+    if anchor_indent == 0:
+        return []
+
+    headers: list[int] = []
+    min_indent = anchor_indent
+    for idx in range(match_idx - 1, -1, -1):
+        line = raw_lines[idx]
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if _ENCLOSING_HEADER_RE.match(line) is None:
+            continue
+        indent = _indent_width(line)
+        if indent < min_indent:
+            headers.append(idx)
+            min_indent = indent
+            if min_indent == 0:
+                break
+    headers.reverse()
+    if len(headers) > 2:
+        headers = [headers[0], headers[-1]]
+    return headers
+
+
+def _format_disambiguation_line(
+    line_no: int, text: str, max_line_chars: int
+) -> str:
+    prefix = f"L{line_no}: "
+    limit = max(max_line_chars - len(prefix), 12)
+    if len(text) <= limit:
+        return prefix + text
+    if limit <= 3:
+        return (prefix + text)[:max_line_chars]
+    return prefix + text[: limit - 3] + "..."
+
+
+def _render_ambiguous_match_block(
+    match_ordinal: int,
+    line_no: int,
+    raw_lines: Sequence[str],
+    budget: int,
+) -> str:
+    if budget <= 0:
+        return ""
+    title = f"[Match {match_ordinal} @ line {line_no}]"
+    if len(title) >= budget:
+        return title[:budget]
+
+    idx = line_no - 1
+    line_cap = min(140, max(budget - len(title) - 1, 24))
+    enclosing = _enclosing_scope_indices(raw_lines, idx)
+    neighbor_order = [
+        candidate
+        for candidate in (idx - 1, idx + 1, idx - 2, idx + 2)
+        if 0 <= candidate < len(raw_lines)
+    ]
+    priority_indices: list[int] = []
+    for candidate in (*enclosing, idx, *neighbor_order):
+        if 0 <= candidate < len(raw_lines) and candidate not in priority_indices:
+            priority_indices.append(candidate)
+
+    selected: dict[int, str] = {}
+    used = len(title)
+    for candidate in priority_indices:
+        formatted = _format_disambiguation_line(
+            candidate + 1, raw_lines[candidate], line_cap
+        )
+        needed = 1 + len(formatted)
+        if used + needed > budget:
+            continue
+        selected[candidate] = formatted
+        used += needed
+
+    ordered_lines = [title, *(selected[k] for k in sorted(selected))]
+    return "\n".join(ordered_lines)[:budget]
+
+
+def select_ambiguous_match_excerpt(
+    working_content: str,
+    model_output: str,
+    *,
+    max_chars: int = _LOCAL_EDIT_EXCERPT_MAX_CHARS,
+) -> tuple[str, tuple[int, ...], int]:
+    """Build a bounded disambiguation excerpt for an ambiguous SEARCH block.
+
+    Returns ``(excerpt, match_lines, match_count)`` where ``match_lines`` lists
+    up to the first five 1-indexed match start lines and ``match_count`` is the
+    total exact non-overlapping occurrence count matching S1 semantics.
+    """
+    if not working_content or max_chars <= 0:
+        return "", (), 0
+    old_text = extract_search_replace_old_text(model_output)
+    if not old_text:
+        return "", (), 0
+
+    line_ending = _uniform_line_ending(working_content)
+    if line_ending is None:
+        searchable = working_content
+        needle = old_text
+    else:
+        searchable = working_content.replace("\r\n", "\n").replace("\r", "\n")
+        needle = old_text.replace("\r\n", "\n").replace("\r", "\n")
+
+    positions: list[int] = []
+    step = len(needle)
+    start = 0
+    while True:
+        found = searchable.find(needle, start)
+        if found == -1:
+            break
+        positions.append(found)
+        start = found + step
+
+    match_count = len(positions)
+    if match_count == 0:
+        return "", (), 0
+
+    lines_with_ends = searchable.splitlines(keepends=True)
+    raw_lines = [line.rstrip("\r\n") for line in lines_with_ends]
+    line_starts: list[int] = []
+    offset = 0
+    for line in lines_with_ends:
+        line_starts.append(offset)
+        offset += len(line)
+
+    all_match_lines = [
+        bisect_right(line_starts, pos) for pos in positions
+    ]
+    match_lines = tuple(all_match_lines[:_MAX_AMBIGUOUS_MATCH_LINES])
+    lines_csv = ", ".join(str(line) for line in match_lines)
+    if match_count > len(match_lines):
+        header = (
+            f"MATCH_AMBIGUOUS: {match_count} exact matches "
+            f"(first {len(match_lines)} at lines {lines_csv}). "
+            "Include unique surrounding lines:"
+        )
+    else:
+        header = (
+            f"MATCH_AMBIGUOUS: {match_count} exact matches "
+            f"at lines {lines_csv}. Include unique surrounding lines:"
+        )
+    if len(header) >= max_chars:
+        return header[:max_chars], match_lines, match_count
+
+    distinct_lines: list[int] = []
+    for line_no in match_lines:
+        if line_no not in distinct_lines:
+            distinct_lines.append(line_no)
+
+    parts = [header]
+    remaining = max_chars - len(header)
+    total_slots = len(distinct_lines)
+    for slot_index, line_no in enumerate(distinct_lines):
+        slots_left = total_slots - slot_index
+        # Reserve 1 char for the leading newline before this block.
+        usable = remaining - 1
+        if usable < 16:
+            break
+        block_budget = max(usable // slots_left, 16)
+        block = _render_ambiguous_match_block(
+            slot_index + 1, line_no, raw_lines, block_budget
+        )
+        if not block:
+            break
+        if 1 + len(block) > remaining:
+            block = block[: max(remaining - 1, 0)]
+        if not block:
+            break
+        parts.append(block)
+        remaining -= 1 + len(block)
+
+    excerpt = "\n".join(parts)[:max_chars]
+    return excerpt, match_lines, match_count
 
 
 def _message_text(message: AnyMessage) -> str:
@@ -310,6 +539,14 @@ def _parse_tool_payload(message: AnyMessage) -> Mapping[str, Any] | None:
     return None
 
 
+def _line_start_char(working_content: str, line_number: int) -> int:
+    lines = working_content.splitlines(keepends=True)
+    if not lines:
+        return 0
+    index = min(max(line_number - 1, 0), len(lines) - 1)
+    return sum(len(line) for line in lines[:index])
+
+
 def _line_center_char(working_content: str, line_number: int) -> int:
     lines = working_content.splitlines(keepends=True)
     if not lines:
@@ -319,34 +556,26 @@ def _line_center_char(working_content: str, line_number: int) -> int:
     return start + len(lines[index]) // 2
 
 
-def _byte_range_center_char(
+def _byte_offset_to_char(
     working_content: str,
-    start_byte: object,
-    end_byte: object,
-    snippet: object = None,
+    byte_offset: object,
 ) -> int | None:
-    if type(start_byte) is not int or start_byte < 0:
+    if type(byte_offset) is not int or byte_offset < 0:
         return None
     raw_bytes = working_content.encode("utf-8")
-    if start_byte > len(raw_bytes):
+    if byte_offset > len(raw_bytes):
         return None
-    if type(end_byte) is int and end_byte >= start_byte:
-        clamped_end = min(end_byte, len(raw_bytes))
-    else:
-        snippet_bytes = (
-            len(snippet.encode("utf-8")) if isinstance(snippet, str) else 0
-        )
-        clamped_end = min(start_byte + snippet_bytes, len(raw_bytes))
-    char_start = len(raw_bytes[:start_byte].decode("utf-8", errors="ignore"))
-    char_end = len(raw_bytes[:clamped_end].decode("utf-8", errors="ignore"))
-    return (char_start + char_end) // 2
+    return len(raw_bytes[:byte_offset].decode("utf-8", errors="ignore"))
 
 
-def _latest_target_center_char(
+def _latest_target_window_start(
     working_content: str,
     target_key: str,
     research_messages: Sequence[AnyMessage],
+    *,
+    max_chars: int,
 ) -> int | None:
+    half = max_chars // 2
     for message in reversed(research_messages):
         payload = _parse_tool_payload(message)
         if payload is None or payload.get("ok") is not True:
@@ -363,19 +592,20 @@ def _latest_target_center_char(
                 and canonical_plan_path(payload_path) == target_key
             ):
                 if isinstance(range_info, Mapping):
-                    center = _byte_range_center_char(
+                    char_start = _byte_offset_to_char(
                         working_content,
                         range_info.get("start_byte"),
-                        range_info.get("end_byte"),
-                        payload.get("content"),
                     )
-                    if center is not None:
-                        return center
+                    if char_start is not None:
+                        return char_start
+                    start_line = range_info.get("start_line")
+                    if type(start_line) is int and start_line >= 1:
+                        return _line_start_char(working_content, start_line)
                 snippet = payload.get("content")
                 if isinstance(snippet, str) and snippet:
                     found = working_content.find(snippet)
                     if found != -1:
-                        return found + len(snippet) // 2
+                        return found
             continue
 
         results = payload.get("results")
@@ -395,7 +625,7 @@ def _latest_target_center_char(
                     continue
                 match_line = item.get("match_line")
                 if type(match_line) is int and match_line >= 1:
-                    return _line_center_char(working_content, match_line)
+                    return _line_center_char(working_content, match_line) - half
                 item_range = item.get("range")
                 if isinstance(item_range, Mapping):
                     start_line = item_range.get("start_line")
@@ -406,7 +636,7 @@ def _latest_target_center_char(
                             if type(end_line) is int and end_line >= start_line
                             else start_line
                         )
-                        return _line_center_char(working_content, line)
+                        return _line_center_char(working_content, line) - half
             continue
 
         if tool_name == "get_function_implementation":
@@ -423,22 +653,15 @@ def _latest_target_center_char(
                         or canonical_plan_path(symbol_path) != target_key
                     ):
                         continue
-                    center = _byte_range_center_char(
+                    char_start = _byte_offset_to_char(
                         working_content,
                         symbol.get("start_byte"),
-                        symbol.get("end_byte"),
                     )
-                    if center is not None:
-                        return center
+                    if char_start is not None:
+                        return char_start
                     start_line = symbol.get("start_line")
-                    end_line = symbol.get("end_line")
                     if type(start_line) is int and start_line >= 1:
-                        line = (
-                            (start_line + end_line) // 2
-                            if type(end_line) is int and end_line >= start_line
-                            else start_line
-                        )
-                        return _line_center_char(working_content, line)
+                        return _line_start_char(working_content, start_line)
     return None
 
 
@@ -509,6 +732,8 @@ convert_tools_messages_to_ai_and_human = render_tool_messages
 
 
 def failed_edit(result: EditResult) -> dict[str, Any]:
+    if result.status is EditStatus.NOOP and not result.message.strip():
+        result = replace(result, message=_DEFAULT_NOOP_MESSAGE)
     update = {
         "last_edit_result": result,
         "developer_status": DeveloperStatus.FAILED,

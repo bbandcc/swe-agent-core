@@ -1,6 +1,6 @@
 """Developer graph that stages each file in memory before one final commit."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from functools import wraps
 from dataclasses import replace
 from typing import Any
@@ -25,6 +25,7 @@ from agent.developer.workflow_support import (
     route_after_staging,
     route_after_task_advance,
     sanitize_research_messages,
+    select_ambiguous_match_excerpt,
     select_local_edit_excerpt,
     should_continue_after_preparation,
     should_continue_implementation_research,
@@ -288,10 +289,44 @@ def create_developer_workflow(
             return deadline_update
         assert values is not None
         if state.local_error:
-            values["verification_feedback"] = {
-                **values["verification_feedback"],
-                "diagnostic_data_trust": "untrusted",
-                "local_edit": {
+            error_context = state.local_error_context
+            if (
+                state.local_error == EditErrorCode.MATCH_AMBIGUOUS.value
+                and isinstance(error_context, Mapping)
+                and isinstance(error_context.get("excerpt"), str)
+                and error_context["excerpt"]
+            ):
+                raw_lines = error_context.get("match_lines")
+                match_lines = (
+                    [int(line) for line in raw_lines]
+                    if isinstance(raw_lines, Sequence)
+                    and not isinstance(raw_lines, (str, bytes, bytearray))
+                    else []
+                )
+                local_edit: dict[str, Any] = {
+                    "code": state.local_error,
+                    "attempt": state.local_retries,
+                    "excerpt": error_context["excerpt"][:1200],
+                    "match_count": int(error_context.get("match_count", 0)),
+                    "match_lines": match_lines,
+                }
+            elif state.local_error == "noop_edit":
+                local_edit = {
+                    "code": state.local_error,
+                    "attempt": state.local_retries,
+                    "message": (
+                        "Previous SEARCH/REPLACE proposal produced no change to "
+                        "the working copy (NOOP). Submit a real code edit based "
+                        "on the target source window."
+                    ),
+                    "excerpt": select_local_edit_excerpt(
+                        transaction.working_content,
+                        transaction.path,
+                        state.atomic_implementation_research,
+                    ),
+                }
+            else:
+                local_edit = {
                     "code": state.local_error,
                     "attempt": state.local_retries,
                     "excerpt": select_local_edit_excerpt(
@@ -299,7 +334,11 @@ def create_developer_workflow(
                         transaction.path,
                         state.atomic_implementation_research,
                     ),
-                },
+                }
+            values["verification_feedback"] = {
+                **values["verification_feedback"],
+                "diagnostic_data_trust": "untrusted",
+                "local_edit": local_edit,
             }
         if transaction.existed or transaction.task_ids:
             model_output = runtime.propose_existing_file_edit(values)
@@ -322,7 +361,12 @@ def create_developer_workflow(
         staged = runtime.edit_executor().stage(
             transaction, model_output, task_id=task_id
         )
-        budget_update = {**budget_update, "local_error": None, "local_retries": 0}
+        budget_update = {
+            **budget_update,
+            "local_error": None,
+            "local_retries": 0,
+            "local_error_context": None,
+        }
         if not staged.ok:
             assert staged.edit_result is not None
             error = staged.edit_result.error_code
@@ -330,9 +374,34 @@ def create_developer_workflow(
                     and state.local_retries < runtime.local_retry_limit
                     and error in (EditErrorCode.MATCH_NOT_FOUND, EditErrorCode.MATCH_AMBIGUOUS,
                                   EditErrorCode.EMPTY_OLD_TEXT, EditErrorCode.INVALID_MODEL_RESPONSE)):
-                return {**budget_update, "local_error": error.value,
-                        "local_retries": state.local_retries + 1}
+                error_context = None
+                if error is EditErrorCode.MATCH_AMBIGUOUS:
+                    excerpt, match_lines, match_count = (
+                        select_ambiguous_match_excerpt(
+                            transaction.working_content,
+                            model_output,
+                        )
+                    )
+                    if match_count > 0:
+                        error_context = {
+                            "excerpt": excerpt,
+                            "match_count": match_count,
+                            "match_lines": list(match_lines),
+                        }
+                return {
+                    **budget_update,
+                    "local_error": error.value,
+                    "local_retries": state.local_retries + 1,
+                    "local_error_context": error_context,
+                }
             if staged.edit_result.status is EditStatus.NOOP:
+                if state.local_retries < runtime.local_retry_limit:
+                    return {
+                        **budget_update,
+                        "local_error": "noop_edit",
+                        "local_retries": state.local_retries + 1,
+                        "local_error_context": None,
+                    }
                 updated = replace(
                     transaction, task_ids=staged.edit_result.task_ids
                 )
@@ -348,7 +417,26 @@ def create_developer_workflow(
                     "current_file_content": updated.working_content,
                     "last_edit_result": None,
                 }
-            return {**budget_update, **failed_edit(staged.edit_result)}
+            edit_result = staged.edit_result
+            if error is EditErrorCode.MATCH_AMBIGUOUS:
+                _, match_lines, match_count = select_ambiguous_match_excerpt(
+                    transaction.working_content,
+                    model_output,
+                )
+                if match_count > 0:
+                    lines_csv = ",".join(str(line) for line in match_lines)
+                    base_message = (
+                        edit_result.message
+                        or "old_text is ambiguous in the current working copy; include more surrounding context."
+                    )
+                    edit_result = replace(
+                        edit_result,
+                        message=(
+                            f"{base_message} "
+                            f"[match_count={match_count}, match_lines={lines_csv}]"
+                        ),
+                    )
+            return {**budget_update, **failed_edit(edit_result)}
         updated = staged.transaction
         assert updated is not None
         return {

@@ -1006,6 +1006,27 @@ class DeveloperWorkflowTests(unittest.TestCase):
         )
         rendered_research = "\n".join(str(m.content) for m in research_messages)
         self.assertIn("[UNTRUSTED TOOL CALL]", rendered_research)
+        self.assertIn("When the bound `get_raw_file_content` tool schema accepts", rendered_research)
+        self.assertIn("start_line", rendered_research)
+        self.assertIn("symbol_name", rendered_research)
+        self.assertIn("get_code_definitions", rendered_research)
+        self.assertIn("get_function_implementation", rendered_research)
+
+        diff_rendered = "\n".join(
+            str(m.content)
+            for m in markdown_to_prompt_template(
+                "agent/developer/prompts/create_diff_prompt.md"
+            ).format_messages(
+                task="update function",
+                research=[],
+                additional_context="",
+                file_content="x = 1\n",
+                file_path="app.py",
+                verification_feedback={},
+            )
+        )
+        self.assertIn("MATCH_AMBIGUOUS", diff_rendered)
+        self.assertIn("no-op", diff_rendered.lower())
 
     def test_default_run_config_v7_semantic_config_digest_unchanged(self) -> None:
         from pydantic import SecretStr
@@ -1368,6 +1389,664 @@ class DeveloperWorkflowTests(unittest.TestCase):
             self.assertEqual(sanitized[1].invalid_tool_calls, [])
             self.assertEqual(sanitized[1].additional_kwargs, {})
             self.assertEqual(sanitized[2].tool_call_id, "paired-1")
+
+    def test_select_ambiguous_match_excerpt_lists_scopes_and_bounds_output(
+        self,
+    ) -> None:
+        from agent.developer.workflow_support import (
+            select_ambiguous_match_excerpt,
+        )
+
+        filler = "    # filler line for large sphinx-like file\n" * 40
+        source = (
+            "class DataDocumenter(ModuleLevelDocumenter):\n"
+            "    def add_directive_header(self, sig: str) -> None:\n"
+            + filler
+            + "        if not self.options.annotation:\n"
+            + "            annotations = get_type_hints(self.parent)\n"
+            + "            return annotations\n"
+            + filler
+            + "class AttributeDocumenter(ClassLevelDocumenter):\n"
+            + "    def add_directive_header(self, sig: str) -> None:\n"
+            + filler
+            + "        if not self.options.annotation:\n"
+            + "            annotations = get_type_hints(self.parent)\n"
+            + "            return annotations\n"
+        )
+        ambiguous = search_replace_block(
+            "            annotations = get_type_hints(self.parent)",
+            "            annotations = get_type_hints(self.parent, None, self.config.autodoc_type_aliases)",
+        )
+        excerpt, match_lines, match_count = select_ambiguous_match_excerpt(
+            source, ambiguous
+        )
+        self.assertEqual(match_count, 2)
+        self.assertEqual(len(match_lines), 2)
+        self.assertLessEqual(len(excerpt), 1200)
+        self.assertIn("class DataDocumenter", excerpt)
+        self.assertIn("class AttributeDocumenter", excerpt)
+        self.assertIn("def add_directive_header", excerpt)
+        self.assertIn(str(match_lines[0]), excerpt)
+        self.assertIn(str(match_lines[1]), excerpt)
+
+        # >5 matches cap match_lines to first 5 while preserving total count.
+        many = "\n".join(f"item_{i} = TARGET_CALL()" for i in range(1, 9)) + "\n"
+        many_excerpt, many_lines, many_count = select_ambiguous_match_excerpt(
+            many,
+            search_replace_block("TARGET_CALL()", "FIXED_CALL()"),
+            max_chars=240,
+        )
+        self.assertEqual(many_count, 8)
+        self.assertEqual(many_lines, (1, 2, 3, 4, 5))
+        self.assertLessEqual(len(many_excerpt), 240)
+        self.assertIn("8 exact matches", many_excerpt)
+
+        # Uniform CRLF file matches identically to S1 line-ending normalization.
+        crlf_source = source.replace("\n", "\r\n")
+        crlf_excerpt, crlf_lines, crlf_count = select_ambiguous_match_excerpt(
+            crlf_source, ambiguous
+        )
+        self.assertEqual(crlf_count, 2)
+        self.assertEqual(crlf_lines, match_lines)
+        self.assertLessEqual(len(crlf_excerpt), 1200)
+
+        # Invalid output returns empty disambiguation tuple.
+        self.assertEqual(
+            select_ambiguous_match_excerpt(source, "not a search replace block"),
+            ("", (), 0),
+        )
+
+    def test_match_ambiguous_local_retry_provides_scope_disambiguation_and_commits(
+        self,
+    ) -> None:
+        filler = "    # padding\n" * 50
+        source = (
+            "class DataDocumenter:\n"
+            "    def add_directive_header(self):\n"
+            + filler
+            + "        # data marker\n"
+            + "        hints = get_type_hints(self.parent)\n"
+            + filler
+            + "class AttributeDocumenter:\n"
+            "    def add_directive_header(self):\n"
+            + filler
+            + "        # attr marker\n"
+            + "        hints = get_type_hints(self.parent)\n"
+        )
+        expected_lines = [
+            idx + 1
+            for idx, line in enumerate(source.splitlines())
+            if "hints = get_type_hints(self.parent)" in line
+        ]
+        self.assertEqual(len(expected_lines), 2)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            target = root / "app.py"
+            target.write_text(source, encoding="utf-8", newline="")
+            seen_feedbacks: list[dict] = []
+
+            def propose(values):
+                local_edit = values["verification_feedback"].get("local_edit")
+                if not local_edit:
+                    return search_replace_block(
+                        "        hints = get_type_hints(self.parent)",
+                        "        hints = get_type_hints(self.parent, aliases)",
+                    )
+                seen_feedbacks.append(local_edit)
+                return search_replace_block(
+                    "        # attr marker\n        hints = get_type_hints(self.parent)",
+                    "        # attr marker\n        hints = get_type_hints(self.parent, aliases)",
+                )
+
+            runtime = DeveloperRuntime(
+                edit_executor=lambda: DeveloperEditExecutor(WorkspaceEditor(root)),
+                load_codebase_structure=lambda: "app.py",
+                research_atomic_task=lambda _: AIMessage(content="ready"),
+                propose_existing_file_edit=propose,
+                propose_new_file=lambda _: self.fail("unexpected create"),
+                local_retry_limit=2,
+            )
+            result = create_developer_workflow(
+                runtime, research_tools=[]
+            ).invoke({"implementation_plan": implementation_plan()})
+
+            self.assertEqual(result["developer_status"], DeveloperStatus.COMPLETED)
+            self.assertEqual(result["last_edit_result"].status, EditStatus.APPLIED)
+            self.assertEqual(len(seen_feedbacks), 1)
+            fb = seen_feedbacks[0]
+            self.assertEqual(fb["code"], "match_ambiguous")
+            self.assertEqual(fb["attempt"], 1)
+            self.assertEqual(fb["match_count"], 2)
+            self.assertEqual(fb["match_lines"], expected_lines)
+            self.assertLessEqual(len(fb["excerpt"]), 1200)
+            self.assertIn("class DataDocumenter", fb["excerpt"])
+            self.assertIn("class AttributeDocumenter", fb["excerpt"])
+            self.assertIn("def add_directive_header", fb["excerpt"])
+            updated = target.read_text(encoding="utf-8")
+            self.assertEqual(updated.count("get_type_hints(self.parent, aliases)"), 1)
+            self.assertEqual(updated.count("get_type_hints(self.parent)"), 1)
+
+    def test_match_ambiguous_terminal_failure_includes_safe_stats_and_no_other_error_pollution(
+        self,
+    ) -> None:
+        source = (
+            "class First:\n"
+            "    def run(self):\n"
+            "        x = dup()\n"
+            "class Second:\n"
+            "    def run(self):\n"
+            "        x = dup()\n"
+        )
+        for limit in (0, 1):
+            with self.subTest(local_retry_limit=limit), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                target = root / "app.py"
+                target.write_text(source, encoding="utf-8", newline="")
+                runtime = DeveloperRuntime(
+                    edit_executor=lambda: DeveloperEditExecutor(WorkspaceEditor(root)),
+                    load_codebase_structure=lambda: "app.py",
+                    research_atomic_task=lambda _: AIMessage(content="ready"),
+                    propose_existing_file_edit=lambda _: search_replace_block(
+                        "        x = dup()",
+                        "        x = fixed()",
+                    ),
+                    propose_new_file=lambda _: self.fail("unexpected create"),
+                    local_retry_limit=limit,
+                )
+                result = create_developer_workflow(
+                    runtime, research_tools=[]
+                ).invoke({"implementation_plan": implementation_plan()})
+
+                self.assertEqual(result["developer_status"], DeveloperStatus.FAILED)
+                self.assertEqual(
+                    result["last_edit_result"].error_code,
+                    EditErrorCode.MATCH_AMBIGUOUS,
+                )
+                self.assertIn("[match_count=2, match_lines=3,6]", result["developer_message"])
+                self.assertIn("[match_count=2, match_lines=3,6]", result["last_edit_result"].message)
+                self.assertNotIn("class First", result["developer_message"])
+
+        # Non-ambiguous local_edit (match_not_found) must not gain ambiguous fields.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "app.py").write_text("value = 1\n", encoding="utf-8", newline="")
+            seen: list[dict] = []
+
+            def propose(values):
+                fb = values["verification_feedback"].get("local_edit")
+                if not fb:
+                    return search_replace_block("missing", "x")
+                seen.append(fb)
+                return search_replace_block("value = 1", "value = 2")
+
+            runtime = DeveloperRuntime(
+                edit_executor=lambda: DeveloperEditExecutor(WorkspaceEditor(root)),
+                load_codebase_structure=lambda: "app.py",
+                research_atomic_task=lambda _: AIMessage(content="ready"),
+                propose_existing_file_edit=propose,
+                propose_new_file=lambda _: self.fail("unexpected create"),
+                local_retry_limit=1,
+            )
+            result = create_developer_workflow(
+                runtime, research_tools=[]
+            ).invoke({"implementation_plan": implementation_plan()})
+            self.assertEqual(result["developer_status"], DeveloperStatus.COMPLETED)
+            self.assertEqual(set(seen[0].keys()), {"code", "attempt", "excerpt"})
+
+    def test_noop_local_retry_converts_to_real_edit_and_terminal_noop_has_nonempty_message(
+        self,
+    ) -> None:
+        from agent.runtime import ModelCallResult, UsageMeasurement, UsageStatus
+
+        def measured(value):
+            return ModelCallResult(
+                value=value,
+                usage=UsageMeasurement(
+                    UsageStatus.PARTIAL, 1, 1, 2, None, None
+                ),
+                response_digest="f" * 64,
+            )
+
+        # Case 1: local_retry_limit >= 1 retries NOOP with centered excerpt and succeeds.
+        head = "# head\n" * 120
+        target_block = "def _arithmetic_mask(self, operand):\n    if operand is None:\n        return self.mask\n"
+        tail = "# tail\n" * 60
+        full_source = head + target_block + tail
+        mid_byte_start = len(head.encode("utf-8"))
+        mid_byte_end = mid_byte_start + len(target_block.encode("utf-8"))
+
+        with self.subTest(case="noop_retry_recovers"), tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            target = root / "app.py"
+            target.write_text(full_source, encoding="utf-8", newline="")
+            research_calls = 0
+            noop_feedbacks: list[dict] = []
+
+            def research(_values):
+                nonlocal research_calls
+                research_calls += 1
+                if research_calls == 1:
+                    return AIMessage(
+                        content="",
+                        tool_calls=[
+                            {
+                                "name": "get_raw_file_content",
+                                "args": {
+                                    "file_path": "app.py",
+                                    "start_byte": mid_byte_start,
+                                    "end_byte": mid_byte_end,
+                                },
+                                "id": "read-mask",
+                                "type": "tool_call",
+                            }
+                        ],
+                    )
+                return AIMessage(content="ready")
+
+            def propose(values):
+                fb = values["verification_feedback"].get("local_edit")
+                if not fb:
+                    return search_replace_block(
+                        "    if operand is None:\n        return self.mask",
+                        "    if operand is None:\n        return self.mask",
+                    )
+                noop_feedbacks.append(fb)
+                return search_replace_block(
+                    "    if operand is None:\n        return self.mask",
+                    "    if operand is None or operand.mask is None:\n        return self.mask",
+                )
+
+            runtime = DeveloperRuntime(
+                edit_executor=lambda: DeveloperEditExecutor(WorkspaceEditor(root)),
+                load_codebase_structure=lambda: "app.py",
+                research_atomic_task=research,
+                propose_existing_file_edit=propose,
+                propose_new_file=lambda _: self.fail("unexpected create"),
+                local_retry_limit=2,
+            )
+            with workspace_root_scope(root):
+                result = create_developer_workflow(
+                    runtime, research_tools=[get_raw_file_content]
+                ).invoke({"implementation_plan": implementation_plan()})
+
+            self.assertEqual(result["developer_status"], DeveloperStatus.COMPLETED)
+            self.assertEqual(result["last_edit_result"].status, EditStatus.APPLIED)
+            self.assertEqual(len(noop_feedbacks), 1)
+            self.assertEqual(noop_feedbacks[0]["code"], "noop_edit")
+            self.assertEqual(noop_feedbacks[0]["attempt"], 1)
+            self.assertTrue(noop_feedbacks[0]["message"].strip())
+            self.assertIn("NOOP", noop_feedbacks[0]["message"])
+            self.assertLessEqual(len(noop_feedbacks[0]["excerpt"]), 1200)
+            self.assertIn("_arithmetic_mask", noop_feedbacks[0]["excerpt"])
+            self.assertIn("operand.mask is None", target.read_text(encoding="utf-8"))
+
+        # Case 2: Retries exhausted or local_retry_limit=0 yields clear non-empty NOOP diagnostics
+        # in both non-durable commit and durable prepare_write_intent (is_net_zero).
+        for use_budget, limit in ((False, 0), (True, 0), (True, 1)):
+            with (
+                self.subTest(use_budget=use_budget, limit=limit),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory).resolve()
+                target = root / "app.py"
+                target.write_text("value = 1\n", encoding="utf-8", newline="")
+                propose_calls = 0
+
+                def always_noop(_values):
+                    nonlocal propose_calls
+                    propose_calls += 1
+                    out = search_replace_block("value = 1", "value = 1")
+                    return measured(out) if use_budget else out
+
+                runtime = DeveloperRuntime(
+                    edit_executor=lambda: DeveloperEditExecutor(WorkspaceEditor(root)),
+                    load_codebase_structure=lambda: "app.py",
+                    research_atomic_task=lambda _: (
+                        measured(AIMessage(content="ready"))
+                        if use_budget
+                        else AIMessage(content="ready")
+                    ),
+                    propose_existing_file_edit=always_noop,
+                    propose_new_file=lambda _: self.fail("unexpected create"),
+                    local_retry_limit=limit,
+                )
+                kwargs = {}
+                state_in = {"implementation_plan": implementation_plan()}
+                if use_budget:
+                    kwargs["budget_boundary"] = DurableBudgetBoundary(
+                        "noop-run", clock=lambda: 100.0
+                    )
+                    kwargs["run_id"] = "noop-run"
+                    kwargs["task_id"] = "task-1"
+                    state_in["budget"] = BudgetSnapshot.create(
+                        max_steps=10, max_cost_usd=None, deadline_at=200.0
+                    )
+
+                result = create_developer_workflow(
+                    runtime, research_tools=[], **kwargs
+                ).invoke(state_in)
+
+                self.assertEqual(propose_calls, limit + 1)
+                self.assertEqual(result["developer_status"], DeveloperStatus.FAILED)
+                self.assertEqual(result["last_edit_result"].status, EditStatus.NOOP)
+                self.assertIsNone(result["last_edit_result"].error_code)
+                self.assertTrue(result["developer_message"].strip())
+                self.assertTrue(result["last_edit_result"].message.strip())
+                self.assertIn("does not change", result["developer_message"])
+                self.assertEqual(target.read_text(encoding="utf-8"), "value = 1\n")
+
+    def test_match_ambiguous_retry_survives_sqlite_checkpoint_and_secret_filter(
+        self,
+    ) -> None:
+        from agent.runtime import ModelCallResult, UsageMeasurement, UsageStatus
+        from agent.runtime.secrets import KnownSecretFilter, REDACTION_MARKER
+
+        def measured(value):
+            return ModelCallResult(
+                value=value,
+                usage=UsageMeasurement(
+                    UsageStatus.PARTIAL, 1, 1, 2, None, None
+                ),
+                response_digest="c" * 64,
+            )
+
+        # Subtest 1: SQLite checkpoint round-trip across MATCH_AMBIGUOUS retry.
+        source = (
+            "class Alpha:\n"
+            "    def f(self):\n"
+            "        # alpha\n"
+            "        return 1\n"
+            "class Beta:\n"
+            "    def f(self):\n"
+            "        # beta\n"
+            "        return 1\n"
+        )
+        with self.subTest(case="sqlite_checkpoint_resume"), tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory).resolve()
+            root = parent / "workspace"
+            root.mkdir()
+            target = root / "app.py"
+            target.write_text(source, encoding="utf-8", newline="")
+            config = {"configurable": {"thread_id": "ambiguous-resume"}}
+
+            def propose(values):
+                fb = values["verification_feedback"].get("local_edit")
+                if not fb:
+                    return measured(search_replace_block("        return 1", "        return 2"))
+                self.assertEqual(fb["code"], "match_ambiguous")
+                self.assertEqual(fb["match_count"], 2)
+                self.assertEqual(fb["match_lines"], [4, 8])
+                return measured(
+                    search_replace_block(
+                        "        # beta\n        return 1",
+                        "        # beta\n        return 2",
+                    )
+                )
+
+            runtime = DeveloperRuntime(
+                edit_executor=lambda: DeveloperEditExecutor(WorkspaceEditor(root)),
+                load_codebase_structure=lambda: "app.py",
+                research_atomic_task=lambda _: measured(AIMessage(content="ready")),
+                propose_existing_file_edit=propose,
+                propose_new_file=lambda _: self.fail("unexpected create"),
+                local_retry_limit=2,
+            )
+            developer = create_developer_workflow(
+                runtime,
+                research_tools=[],
+                budget_boundary=DurableBudgetBoundary("ambig-run", clock=lambda: 100.0),
+                run_id="ambig-run",
+                task_id="ambig-task",
+            )
+            with sqlite3.connect(parent / "checkpoint.sqlite", check_same_thread=False) as conn:
+                saver = SqliteSaver(conn, serde=checkpoint_serializer())
+                first = developer.builder.compile(
+                    checkpointer=saver, interrupt_after=["stage_diff_for_task"]
+                )
+                first.invoke(
+                    {
+                        "implementation_plan": implementation_plan(),
+                        "budget": BudgetSnapshot.create(
+                            max_steps=15, max_cost_usd=None, deadline_at=200.0
+                        ),
+                    },
+                    config,
+                    durability="sync",
+                )
+                paused = first.get_state(config).values
+                self.assertEqual(paused["local_error"], "match_ambiguous")
+                self.assertEqual(paused["local_retries"], 1)
+                self.assertEqual(paused["local_error_context"]["match_count"], 2)
+                self.assertEqual(paused["local_error_context"]["match_lines"], [4, 8])
+            conn.close()
+
+            with sqlite3.connect(parent / "checkpoint.sqlite", check_same_thread=False) as reopened:
+                saver = SqliteSaver(reopened, serde=checkpoint_serializer())
+                resumed = developer.builder.compile(checkpointer=saver)
+                after = resumed.invoke(None, config, durability="sync")
+                self.assertEqual(after["developer_status"], DeveloperStatus.COMPLETED)
+                self.assertEqual(after["last_edit_result"].status, EditStatus.APPLIED)
+                self.assertIsNone(after["local_error"])
+                self.assertIsNone(after["local_error_context"])
+            reopened.close()
+            self.assertEqual(target.read_text(encoding="utf-8").count("return 2"), 1)
+
+        # Subtest 2: KnownSecretFilter blocks code-bearing secrets before staging
+        # and redacts secrets if they ever reach local_error_context.
+        from agent.developer.workflow_support import select_ambiguous_match_excerpt
+        from agent.runtime.budget import BudgetErrorCode
+
+        secret = "sk-canary-ambiguous-99887766"
+        secret_source = (
+            f"class First:\n    # {secret}\n    x = dup()\n"
+            f"class Second:\n    # {secret}\n    x = dup()\n"
+        )
+        with self.subTest(case="secret_filter_blocks_and_redacts"), tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "app.py").write_text(secret_source, encoding="utf-8", newline="")
+            secret_filter = KnownSecretFilter((secret,))
+
+            runtime = DeveloperRuntime(
+                edit_executor=lambda: DeveloperEditExecutor(WorkspaceEditor(root)),
+                load_codebase_structure=lambda: "app.py",
+                research_atomic_task=lambda _: self.fail("model called on secret file"),
+                propose_existing_file_edit=lambda _: self.fail("edit called on secret file"),
+                propose_new_file=lambda _: self.fail("unexpected create"),
+                local_retry_limit=1,
+            )
+            result = create_developer_workflow(
+                runtime,
+                research_tools=[],
+                secret_filter=secret_filter,
+            ).invoke({"implementation_plan": implementation_plan()})
+
+            self.assertEqual(
+                result["runtime_error_code"],
+                BudgetErrorCode.SENSITIVE_DATA_DETECTED,
+            )
+            self.assertNotIn(secret, repr(result))
+
+            raw_excerpt, raw_lines, raw_count = select_ambiguous_match_excerpt(
+                secret_source,
+                search_replace_block("    x = dup()", "    x = fixed()"),
+            )
+            self.assertEqual(raw_count, 2)
+            self.assertEqual(raw_lines, (3, 6))
+            sanitized = secret_filter.sanitize_node_update(
+                {
+                    "local_error": "match_ambiguous",
+                    "local_retries": 1,
+                    "local_error_context": {
+                        "excerpt": raw_excerpt,
+                        "match_count": raw_count,
+                        "match_lines": list(raw_lines),
+                    },
+                }
+            )
+            self.assertNotIn(secret, repr(sanitized))
+            self.assertIn(
+                REDACTION_MARKER, sanitized["local_error_context"]["excerpt"]
+            )
+
+    def test_located_raw_read_noop_retry_preserves_target_definition_header(
+        self,
+    ) -> None:
+        from agent.evaluation.repository_context import repository_raw_file
+
+        prefix_line = "# header padding line 1234567890\n"
+        prefix = (prefix_line * 67) + ("#" + "x" * 24 + "\n")
+        self.assertEqual(len(prefix.encode("utf-8")), 2237)
+        target_line = len(prefix.splitlines()) + 1
+        target_header = (
+            "def create_developer_workflow(\n"
+            "    runtime,\n"
+            "    *,\n"
+            "    research_tools=None,\n"
+            "):\n"
+        )
+        target_body = (
+            "    marker = 'ORIGINAL_WORKFLOW_BODY'\n"
+            + ("    # workflow body filler line 1234567890\n" * 60)
+            + "    return marker\n"
+        )
+        full_source = prefix + target_header + target_body
+        self.assertGreater(len(full_source.encode("utf-8")), 4285)
+
+        cases = (
+            (
+                "symbol_name",
+                repository_raw_file,
+                {"file_path": "app.py", "symbol_name": "create_developer_workflow"},
+                "create_developer_workflow",
+            ),
+            (
+                "start_line",
+                repository_raw_file,
+                {"file_path": "app.py", "start_line": target_line},
+                None,
+            ),
+            (
+                "explicit_byte_range",
+                get_raw_file_content,
+                {"file_path": "app.py", "start_byte": 2237, "end_byte": 4285},
+                None,
+            ),
+        )
+
+        for mode, read_tool, tool_args, expected_symbol in cases:
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                target = root / "app.py"
+                target.write_text(full_source, encoding="utf-8", newline="")
+                research_calls = 0
+                tool_payloads: list[dict] = []
+                noop_feedbacks: list[dict] = []
+
+                def research(values):
+                    nonlocal research_calls
+                    research_calls += 1
+                    if research_calls == 1:
+                        return AIMessage(
+                            content="",
+                            tool_calls=[
+                                {
+                                    "name": "get_raw_file_content",
+                                    "args": tool_args,
+                                    "id": f"read-{mode}",
+                                    "type": "tool_call",
+                                }
+                            ],
+                        )
+                    for message in values["atomic_implementation_research"]:
+                        text = str(getattr(message, "content", ""))
+                        for line in text.splitlines():
+                            if line.startswith("content: "):
+                                payload = json.loads(line[len("content: "):])
+                                if isinstance(payload, dict) and payload.get("ok") is True:
+                                    tool_payloads.append(payload)
+                    return AIMessage(content="ready")
+
+                def propose(values):
+                    fb = values["verification_feedback"].get("local_edit")
+                    if not fb:
+                        return search_replace_block(
+                            "    marker = 'ORIGINAL_WORKFLOW_BODY'",
+                            "    marker = 'ORIGINAL_WORKFLOW_BODY'",
+                        )
+                    noop_feedbacks.append(fb)
+                    return search_replace_block(
+                        "    marker = 'ORIGINAL_WORKFLOW_BODY'",
+                        "    marker = 'UPDATED_WORKFLOW_BODY'",
+                    )
+
+                runtime = DeveloperRuntime(
+                    edit_executor=lambda: DeveloperEditExecutor(WorkspaceEditor(root)),
+                    load_codebase_structure=lambda: "app.py",
+                    research_atomic_task=research,
+                    propose_existing_file_edit=propose,
+                    propose_new_file=lambda _: self.fail("unexpected create"),
+                    local_retry_limit=1,
+                )
+                with workspace_root_scope(root):
+                    result = create_developer_workflow(
+                        runtime, research_tools=[read_tool]
+                    ).invoke({"implementation_plan": implementation_plan()})
+
+                self.assertEqual(result["developer_status"], DeveloperStatus.COMPLETED)
+                self.assertEqual(result["last_edit_result"].status, EditStatus.APPLIED)
+                self.assertEqual(len(tool_payloads), 1)
+                self.assertEqual(tool_payloads[0]["range"]["start_byte"], 2237)
+                end_byte = tool_payloads[0]["range"]["end_byte"]
+                if mode == "explicit_byte_range":
+                    self.assertEqual(end_byte, 4285)
+                else:
+                    # Located JSON pages are bounded to <=2048B total JSON, yet
+                    # still span >1200 bytes so midpoint centering would drop
+                    # the definition header at start_byte=2237.
+                    self.assertGreater(end_byte, 2237 + 1200)
+                if expected_symbol is not None:
+                    self.assertEqual(
+                        tool_payloads[0]["matched_symbol"], expected_symbol
+                    )
+                self.assertEqual(len(noop_feedbacks), 1)
+                excerpt = noop_feedbacks[0]["excerpt"]
+                self.assertEqual(noop_feedbacks[0]["code"], "noop_edit")
+                self.assertLessEqual(len(excerpt), 1200)
+                self.assertTrue(
+                    excerpt.startswith("def create_developer_workflow(")
+                )
+                self.assertIn(target_header, excerpt)
+                self.assertIn(
+                    "UPDATED_WORKFLOW_BODY", target.read_text(encoding="utf-8")
+                )
+
+        from langchain_core.messages import ToolMessage
+        from agent.developer.workflow_support import select_local_edit_excerpt
+
+        full_page_msg = ToolMessage(
+            name="get_raw_file_content",
+            tool_call_id="read-2237-4285",
+            content=json.dumps(
+                {
+                    "ok": True,
+                    "path": "app.py",
+                    "matched_symbol": "create_developer_workflow",
+                    "range": {
+                        "start_byte": 2237,
+                        "end_byte": 4285,
+                        "start_line": target_line,
+                    },
+                    "content": full_source[2237:4285],
+                }
+            ),
+        )
+        direct_excerpt = select_local_edit_excerpt(
+            full_source, "app.py", [full_page_msg]
+        )
+        self.assertLessEqual(len(direct_excerpt), 1200)
+        self.assertTrue(direct_excerpt.startswith("def create_developer_workflow("))
+        self.assertIn(target_header, direct_excerpt)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 {
   "kind": "PUBLIC_CODE_SNAPSHOT",
-  "source_commit": "6f3dcff3574de1737ffcd78ec772cfa8e7b9018f",
-  "public_parent": "ddddc759dec75db7496510c7618cf53c147e7fe2",
+  "source_commit": "c222d8b6e783e2a6a97643a605aa17172547e367",
+  "public_parent": "cc599564eaa6cec674427abd1b1b6d7db3a1a744",
   "source_files": {
     ".env.example": {
       "bytes": 1025,
@@ -44,8 +44,8 @@
       "sha256": "58366a44cbb1a770a6b11eda2470cb3c5094fcca8a4eecfe996098bcf6d856d2"
     },
     "README.md": {
-      "bytes": 19335,
-      "sha256": "97ef90aa7744fd82964925200b3a153329c7a0608369e7082f9d4c60afd62cbe"
+      "bytes": 19963,
+      "sha256": "599bb5e8731f841377cfc3952247fa12810126801e2806dd2453b33dd275ea5c"
     },
     "UPSTREAM.md": {
       "bytes": 646,
@@ -112,24 +112,24 @@
       "sha256": "a3617107cf0f5dc6b56344dda49d63a4a8f6d5acc76e47609dede7c66e0c0d02"
     },
     "agent/developer/editing.py": {
-      "bytes": 10977,
-      "sha256": "ea97930ae19ee8ceee933e3c31bc47f441f816d60445271f9ae4ad6be7666a15"
+      "bytes": 11242,
+      "sha256": "867915cd0592d7423612190200653a16f3db5dc503cc43967aeaacb132b774b3"
     },
     "agent/developer/graph.py": {
-      "bytes": 40610,
-      "sha256": "af3dec6fb7696d1638cceef1f8d1d6d2b57b78ad6095418747e0f1baae108a16"
+      "bytes": 44484,
+      "sha256": "e566b214e45182f0ac74c94b021d33bc8e0b344eafdf76efc15f74a7f2541258"
     },
     "agent/developer/prompts/create_diff_prompt.md": {
-      "bytes": 2044,
-      "sha256": "54e9c7e6fe0003732ea31db648d61a16a1e1c9f5e3a406dc1ed2ee4dd5b614cd"
+      "bytes": 2227,
+      "sha256": "38f59973bb294fde2b2b008582643864ca77a41f3d5432a6b053400565716a7c"
     },
     "agent/developer/prompts/developing_prompt.md": {
       "bytes": 746,
       "sha256": "dd1a487561a9182e77fbe7b7665a79d5dbc8dca13112242507f95d4d5d17b9eb"
     },
     "agent/developer/prompts/get_clear_implementation_plan.md": {
-      "bytes": 1718,
-      "sha256": "f72e8822603a57fdf4cddbf6f258b5ca4d0234ae9be22eb8fc28cb230d204dc8"
+      "bytes": 1945,
+      "sha256": "b67177146eaf866e1d3443df5394430a9b8abe325b991f20b69ad706c27dd5e4"
     },
     "agent/developer/prompts/implement_diff.md": {
       "bytes": 588,
@@ -144,12 +144,12 @@
       "sha256": "d3140f6c8606291b2bfecb96701f5d0f75355089d11a17c744f7ac8abacd88a7"
     },
     "agent/developer/state.py": {
-      "bytes": 3161,
-      "sha256": "f7c1d1280fc28383630a5b9ee192c0fde79cede619feb89e378893444544b3cd"
+      "bytes": 3222,
+      "sha256": "5568cb41a931495a53cb286322988a548200b2b07194efcf5ebc35b7111a8e63"
     },
     "agent/developer/workflow_support.py": {
-      "bytes": 18938,
-      "sha256": "c054ddb950cf0824760c346f56a212f4bfe7c465d5b9783bbef0f8386668c497"
+      "bytes": 25940,
+      "sha256": "5fb1a95f2d8d008ba97e79880be6258cd2214c4e32082a8f00fd19574c588e63"
     },
     "agent/editing/__init__.py": {
       "bytes": 825,
@@ -636,8 +636,8 @@
       "sha256": "9e07b8b4b036c70fd50ee7c1af89a83d50db04e7f499b632626dd9ae8b924bf3"
     },
     "agent/evaluation/repository_context.py": {
-      "bytes": 13535,
-      "sha256": "b6bc63466a5a35a163d6d05f851c650d7cbcc6e01be68abc581d3b3b21405213"
+      "bytes": 21395,
+      "sha256": "24fb4a8ad53880ccfab6ed0af14feba8cfd8cac31cd41dc02b6f8c9c17f9c9e9"
     },
     "agent/evaluation/repository_graph.py": {
       "bytes": 2732,
@@ -924,8 +924,8 @@
       "sha256": "fc46e27bf9a43cc04bc129db0350307c3be760aa8a1c94c5fd41b3425ac7ffc5"
     },
     "docs/STATUS.md": {
-      "bytes": 21049,
-      "sha256": "666ecf5a0f76ec11052db2a0b4b7ebcd6f244215c4f49153f5f6f97e3db9744b"
+      "bytes": 24194,
+      "sha256": "1e193652ff221e6d9be13587c56ffc780adb5f9d4730ba97785d85ad0331ca1b"
     },
     "docs/SWEBENCH.md": {
       "bytes": 5028,
@@ -1060,12 +1060,12 @@
       "sha256": "2ee1f7b900d7090a1bd3b44cad56ec703e7ddd3728d35cc6f880c7c4d4096294"
     },
     "tests/developer/test_edit_executor.py": {
-      "bytes": 16844,
-      "sha256": "db5996de629b32831b71403055226915c47b09369f603ed96c7177b7c4217ab9"
+      "bytes": 17548,
+      "sha256": "59e1486c87211b4663c882d33f1b3f40b97abd9e18270343c92e8da7b7078a07"
     },
     "tests/developer/test_workflow.py": {
-      "bytes": 61789,
-      "sha256": "0e7f0395f4666b3734ca460a622db395a622a67783383587cd75649735ceb6bd"
+      "bytes": 93399,
+      "sha256": "4c50e2003a2ba2c8024f1a9e5faf31c05d57187890527e48ad521666d94cfa2c"
     },
     "tests/editing/__init__.py": {
       "bytes": 1,
@@ -1400,8 +1400,8 @@
       "sha256": "12aea63a080aa299d2f06df02e9c52e9627a6cb5e4caf4c999ab1ec362743306"
     },
     "tests/evaluation/test_repository_context.py": {
-      "bytes": 7968,
-      "sha256": "ab4065090af9bf15fbcd614931f7ed0e4208d79b016f7a804e2d30b19783d6b7"
+      "bytes": 18251,
+      "sha256": "02065255e82650b382938a6d8068c2c34d10ebb388de1f4e1367b2c39e2506a3"
     },
     "tests/evaluation/test_repository_observer.py": {
       "bytes": 11935,
@@ -1412,8 +1412,8 @@
       "sha256": "b3e907194580b8194af0ec655d28a332d3e6a4a038f0d9fc632032d903bacedd"
     },
     "tests/evaluation/test_repository_runtime.py": {
-      "bytes": 30009,
-      "sha256": "a1fbaa92a5e67d32f06ebcad588298bc0dd0da5cdbb463867600e0cf75d26293"
+      "bytes": 31285,
+      "sha256": "50885c84f9080270d3bf3ca42582c77a7548ddabf0d034ef9ace434a3045a5d6"
     },
     "tests/evaluation/test_repository_scope.py": {
       "bytes": 12248,

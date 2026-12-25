@@ -229,6 +229,12 @@ def classify_search_replace_failure(
     return subcode
 
 
+def extract_search_replace_old_text(model_output: str) -> str | None:
+    """Return strictly parsed SEARCH text, or None if output is not a valid block."""
+    block = _parse_search_replace_block(model_output)
+    return None if block is None else block.old_text
+
+
 def _parse_search_replace_block(model_output: str) -> _SearchReplaceBlock | None:
     if not isinstance(model_output, str):
         return None

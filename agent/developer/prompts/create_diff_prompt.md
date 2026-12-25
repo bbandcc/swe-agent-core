@@ -44,6 +44,7 @@ Read-only completed research context from the previous step (tools are disabled 
 
 # Human
 Copy enough unchanged surrounding text into SEARCH to make it unique in the file.
+Do not emit a no-op block where SEARCH and REPLACE are identical; if `MATCH_AMBIGUOUS` feedback lists candidate lines, include enough unique surrounding lines for the intended match.
 Preserve whitespace exactly. Output one complete block and no Markdown fence, prose,
 pseudo-tool call, file name, line number, or second block. Output these five parts in order:
 

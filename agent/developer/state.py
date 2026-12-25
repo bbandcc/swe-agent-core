@@ -73,6 +73,7 @@ class SoftwareDeveloperState(DurableBudgetState):
     )
     local_retries: int = Field(0, strict=True, ge=0, le=2)
     local_error: str | None = None
+    local_error_context: dict[str, Any] | None = Field(None)
     last_edit_result: EditResult | None = Field(
         None, description="Structured outcome of the most recent edit attempt"
     )

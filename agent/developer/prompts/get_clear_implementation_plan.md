@@ -25,6 +25,7 @@ _type: "chat"
 
   Rules for this research step:
   - Never write plain-text pseudo-tool calls (such as `[UNTRUSTED TOOL CALL]`, `call_id:`, or `tool_name:`) in your response text; invoke real structured tools instead.
+  - When the bound `get_raw_file_content` tool schema accepts `start_line` or `symbol_name`, prefer them over guessing byte offsets; otherwise use `get_code_definitions` / `get_function_implementation` or explicit byte ranges.
   - Stop researching as soon as you have read the target code block and have enough context to write the exact edit, then immediately output a concise implementation plan with no tool calls so the workflow advances to editing.
 
 ## Codebase structure

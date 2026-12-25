@@ -2,57 +2,218 @@
 from collections.abc import Sequence
 import hashlib
 import json
+from pathlib import PurePath
 import re
 from typing import Annotated, Any
 
 from langchain_core.messages import AnyMessage, HumanMessage
 from langchain_core.tools import tool
 from langgraph.prebuilt import InjectedState
+from pydantic import PlainSerializer, SkipValidation
 
 from agent.common.tool_message_renderer import (
     INCOMPLETE_TOOL_EXCHANGE_MARKER, UNTRUSTED_EVIDENCE_MARKER, render_tool_messages,
 )
-from agent.tools.codemap import get_raw_file_content
+from agent.tools.codemap import _SYMBOL_ADAPTERS, get_raw_file_content
 from agent.tools.read_contract import clip_utf8, tool_failure
+from agent.tools.symbol_contract import MAX_SYMBOL_INPUT_BYTES, SourceSymbol
 from agent.tools.search import search_keyword_in_directory
 from agent.tools.write import get_files_structure
 from agent.workspace import canonical_workspace_relative_path
 
 OBSERVATION_BYTES = 2048
+_MATCHED_SYMBOL_BYTES = 128
+
+# Preserve raw JSON types until the tool can return a structured range error.
+_RawArgument = PlainSerializer(lambda value: value, return_type=Any)
+_IntegerArgument = Annotated[int | None, SkipValidation(), _RawArgument]
+_Symbol = Annotated[str | None, SkipValidation(), _RawArgument]
 
 
 def _hash(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
+def _locate_line(request: dict, page: dict, line: int) -> int | dict:
+    """Scan version-bound S4 pages, retaining only a possible split CRLF."""
+    carry = ""
+    while page["ok"]:
+        span = page["range"]
+        text = carry + page["content"]
+        base = span["start_byte"] - len(carry)
+        carry = "\r" if page["continuation"] and text.endswith("\r") else ""
+        # A sentinel makes splitlines count the last, unfinished line separately.
+        lines = (text.removesuffix(carry) + "x").splitlines(keepends=True)
+        if line <= len(lines):
+            offset = base + len("".join(lines[:line - 1]).encode())
+            if offset < span["total_bytes"]:
+                return offset
+            break
+        if not page["continuation"]:
+            break
+        line -= len(lines) - 1
+        page = get_raw_file_content.invoke({**request, "cursor": page["continuation"]})
+    if not page["ok"]:
+        return page
+    return tool_failure(page["path"], "invalid_range", "Line exceeds file length.")
+
+
+def _ambiguous(path: str, matches: list[SourceSymbol]) -> dict:
+    result = tool_failure(path, "ambiguous_symbol", "Use a qualified name or start_line.")
+    candidates = []
+    result.update(candidates=candidates, truncated=True, omitted_items=len(matches))
+    if len(json.dumps(result)) > OBSERVATION_BYTES:
+        result["path"] = None
+    for symbol in matches:
+        candidates.append(dict(qualified_symbol=symbol.qualified_symbol, kind=symbol.kind,
+            start_line=symbol.start_line, end_line=symbol.end_line,
+            start_byte=symbol.start_byte, end_byte=symbol.end_byte))
+        omitted = len(matches) - len(candidates)
+        trial = dict(result, truncated=bool(omitted), omitted_items=omitted)
+        # ASCII-escaped JSON also bounds the UTF-8 ToolMessage serialization.
+        if len(json.dumps(trial)) > OBSERVATION_BYTES:
+            candidates.pop()
+            break
+        result = trial
+    return result
+
+
+def _locate_symbol(request: dict, page: dict, name: str) -> SourceSymbol | dict:
+    path = page["path"]
+    adapter = _SYMBOL_ADAPTERS.get(PurePath(path).suffix.lower())
+    if adapter is None:
+        return tool_failure(path, "unsupported_file_type", "No symbol extractor for this file.")
+    if page["range"]["total_bytes"] > MAX_SYMBOL_INPUT_BYTES:
+        return tool_failure(path, "source_too_large", "Symbol input exceeds the size limit.")
+    # Use codemap._extract_file's adapter directly on authorized pages so disk
+    # and staged reads cannot diverge or select different workspace identities.
+    source = bytearray(page["content"], "utf-8")
+    while page["continuation"]:
+        page = get_raw_file_content.invoke({**request, "cursor": page["continuation"]})
+        if not page["ok"]:
+            return page
+        source.extend(page["content"].encode())
+    # A lookup needs more than the S4 listing's 128 entries; class and method
+    # spans overlap. Keep the index bounded and never infer uniqueness on a prefix.
+    extract, _ = adapter
+    index = extract(path, bytes(source), max_entries=1024, max_source_bytes=2 * MAX_SYMBOL_INPUT_BYTES)
+    if index.issue:
+        return tool_failure(path, index.issue.error_code, "Cannot extract symbols from this source.")
+    if index.truncated:
+        return tool_failure(path, "symbol_index_truncated", "Incomplete symbol index; use start_line.")
+    matches = [s for s in index.symbols if s.kind in {"class", "function", "method"}
+               and (s.qualified_symbol == name or s.qualified_symbol.rsplit(".", 1)[-1] == name)]
+    if not matches:
+        return tool_failure(path, "definition_not_found", "No matching class, function or method.")
+    return matches[0] if len(matches) == 1 else _ambiguous(path, matches)
+
+
+def _located_page(request: dict, line: int | None, name: str | None) -> dict:
+    first = get_raw_file_content.invoke(request)
+    if not first["ok"]:
+        return first
+    if name is not None:
+        match = _locate_symbol(request, first, name)
+        if isinstance(match, dict):
+            return match
+        start, line = match.start_byte, match.start_line
+    else:
+        assert line is not None
+        start = _locate_line(request, first, line)
+        if isinstance(start, dict):
+            return start
+    page = first if start == 0 else get_raw_file_content.invoke({**request, "start_byte": start})
+    if not page["ok"]:
+        return page
+    if (page["path"], page["view"], page["content_version"]) != (
+            first["path"], first["view"], first["content_version"]):
+        return tool_failure(first["path"], "stale_cursor", "Source changed during lookup.", stale=True)
+    page["range"]["start_line"] = line
+    if name is not None:
+        label, clipped = clip_utf8(match.qualified_symbol, _MATCHED_SYMBOL_BYTES)
+        page["matched_symbol"] = label
+        if clipped:
+            page["matched_symbol_truncated"] = True
+    return page
+
+
+def _raw_observation(result: dict, content: str, *, truncated: bool) -> dict:
+    span = dict(result["range"])
+    span["end_byte"] = span["start_byte"] + len(content.encode("utf-8"))
+    if "start_line" in span:
+        span["end_line"] = span["start_line"] + len(content.splitlines()) - 1
+    warnings = list(result["warnings"])
+    if truncated:
+        warnings.append("Independent page; use end_byte as next start and compare content_version.")
+    return {**result, "content": content, "source_page_hash": result["content_hash"],
+        "content_hash": _hash(content), "range": span, "truncated": truncated, "continuation": None,
+        "limits": {"max_bytes": OBSERVATION_BYTES}, "warnings": warnings}
+
+
+def _fits_observation(page: dict) -> bool:
+    return len(json.dumps(page, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) <= OBSERVATION_BYTES
+
+
+def _bounded_raw_observation(result: dict, *, located: bool) -> dict:
+    content, clipped = clip_utf8(result["content"], OBSERVATION_BYTES)
+    page = _raw_observation(result, content, truncated=clipped or result["truncated"])
+    if not located or _fits_observation(page):
+        return page
+
+    # With truncation metadata fixed, JSON size grows monotonically with the
+    # character prefix. Measure each candidate to account for escaping and offsets.
+    low, high = 1, len(content) - 1
+    best = None
+    while low <= high:
+        count = (low + high) // 2
+        candidate = _raw_observation(result, content[:count], truncated=True)
+        if _fits_observation(candidate):
+            best = candidate
+            low = count + 1
+        else:
+            high = count - 1
+    if best is None:
+        return tool_failure(None, "repository_observation_limit", "File metadata leaves no room for a read page.")
+    return best
+
+
 @tool("get_raw_file_content", parse_docstring=True)
-def repository_raw_file(file_path: str, start_byte: int = 0, end_byte: int | None = None,
+def repository_raw_file(file_path: str, start_byte: _IntegerArgument = None, end_byte: _IntegerArgument = None,
                         cursor: str | None = None,
-                        state: Annotated[Any, InjectedState] = None) -> dict[str, object]:
-    """Read at most 2048 UTF-8 bytes from any permitted repository source.
+                        state: Annotated[Any, InjectedState] = None,
+                        start_line: _IntegerArgument = None, symbol_name: _Symbol = None) -> dict[str, object]:
+    """Read up to 2048 UTF-8 bytes by byte range, or a 2048-byte JSON page by line or symbol.
 
     Args:
-        file_path: Workspace path; no answer-location hint is imposed.
-        start_byte: Independent inclusive byte offset, zero for the first page.
-        end_byte: Optional exclusive end, no more than 2048 bytes after start.
-        cursor: Unsupported; use explicit offsets and check content_version.
+        file_path: Workspace path.
+        start_byte: Inclusive offset, defaults to zero for byte reads.
+        end_byte: Exclusive offset.
+        cursor: Unsupported; compare content_version.
         state: Trusted graph state injected by ToolNode, never model supplied.
+        start_line: One-based line.
+        symbol_name: Bare or qualified class, function or method.
     """
+    located = start_line is not None or symbol_name is not None
+    if located:
+        if (start_byte is not None or end_byte is not None
+                or (start_line is not None and (type(start_line) is not int or start_line <= 0))
+                or (symbol_name is not None and (start_line is not None or type(symbol_name) is not str
+                                                 or not symbol_name.strip()))):
+            return tool_failure(None, "repository_read_range", "Use one positive line, symbol or byte range.")
+    else:
+        start_byte = 0 if start_byte is None else start_byte
+        if (type(start_byte) is not int or start_byte < 0 or (end_byte is not None and
+                (type(end_byte) is not int or not start_byte <= end_byte <= start_byte + OBSERVATION_BYTES))):
+            return tool_failure(None, "repository_read_range", "Requested range exceeds the 2048-byte page.")
     if cursor is not None:
         return tool_failure(None, "repository_cursor_unsupported", "Use independent byte ranges and check version metadata.")
-    if (type(start_byte) is not int or start_byte < 0 or (end_byte is not None and
-            (type(end_byte) is not int or not start_byte <= end_byte <= start_byte + OBSERVATION_BYTES))):
-        return tool_failure(None, "repository_read_range", "Requested range exceeds the 2048-byte page.")
-    result = get_raw_file_content.invoke({"file_path": file_path, "start_byte": start_byte,
-        "end_byte": end_byte, "state": state})
+
+    request = {"file_path": file_path, "state": state}
+    result = (_located_page(request, start_line, symbol_name) if located else
+              get_raw_file_content.invoke({**request, "start_byte": start_byte, "end_byte": end_byte}))
     if not result.get("ok"):
         return result
-    content, clipped = clip_utf8(result["content"], OBSERVATION_BYTES)
-    incomplete = clipped or result["truncated"]
-    return {**result, "content": content, "source_page_hash": result["content_hash"],
-        "content_hash": _hash(content), "range": {**result["range"], "end_byte": start_byte + len(content.encode())},
-        "truncated": incomplete, "continuation": None, "limits": {"max_bytes": OBSERVATION_BYTES},
-        "warnings": list(result["warnings"]) + (["Independent page; use end_byte as next start and compare content_version."] if incomplete else [])}
+    return _bounded_raw_observation(result, located=located)
 
 
 def _small_view(result: dict[str, object], *, list_key: str, max_items: int):
@@ -216,6 +377,10 @@ def file_window_start(values: dict, source: bytes, limit: int) -> int:
                     and isinstance(result.get("range"), dict)):
                 start = result["range"].get("start_byte")
                 if type(start) is int and 0 <= start < len(source):
+                    # A locator marks the target itself. Legacy byte reads select
+                    # a page whose left edge must remain exactly as requested.
+                    if type(result["range"].get("start_line")) is int:
+                        return max(0, start - limit // 2)
                     return start
     if anchor is None:
         anchor = _task_offset(values, source)

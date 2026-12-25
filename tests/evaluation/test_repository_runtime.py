@@ -70,6 +70,24 @@ class RepositoryRuntimeTests(unittest.TestCase):
         return [AIMessage(content="", tool_calls=[dict(name=name, args={}, id=key)]),
                 ToolMessage(content=json.dumps(payload), name=name, tool_call_id=key)]
 
+    def test_located_views_center_success_even_after_ambiguous_lookup(self):
+        from agent.evaluation.repository_context import repository_raw_file
+        from agent.workspace import workspace_root_scope
+        prefix = "# 界\n" * 522
+        source = (prefix + "def mask(): pass\n" + "# filler\n" * 300
+                  + "class A:\n    def header(self): pass\nclass B:\n    def header(self): pass\n")
+        with tempfile.TemporaryDirectory() as directory, workspace_root_scope(directory):
+            Path(directory, "a.py").write_bytes(source.encode())
+            ambiguous = repository_raw_file.invoke({"file_path": "a.py", "symbol_name": "header"})
+            self.assertEqual(ambiguous["error_code"], "ambiguous_symbol")
+            for args in ({"start_line": 523}, {"symbol_name": "mask"}):
+                page = repository_raw_file.invoke({"file_path": "a.py", **args})
+                self.assertTrue(page["ok"], page)
+                messages = self.exchange(repository_raw_file.name, page, "target")
+                messages += self.exchange(repository_raw_file.name, ambiguous, "later")
+                start = len(prefix.encode()) - 1024
+                self.assert_file_view(source, start, messages, context="line 1", study="start_line" in args)
+
     def test_edit_view_uses_latest_successful_target_page_before_history_clipping(self):
         from agent.common.tool_message_renderer import render_tool_messages
         from agent.evaluation.repository_context import repository_raw_file

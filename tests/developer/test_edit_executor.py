@@ -6,6 +6,7 @@ from agent.developer.editing import (
     DeveloperEditExecutor,
     SearchReplaceParseErrorCode,
     classify_search_replace_failure,
+    extract_search_replace_old_text,
 )
 from agent.editing import EditErrorCode, EditStatus, WorkspaceEditor
 
@@ -405,6 +406,24 @@ class DeveloperEditExecutorTests(unittest.TestCase):
             )
             self.assertEqual(result.status, EditStatus.APPLIED)
             self.assertEqual(target.read_text(encoding="utf-8"), "keep\nend\n")
+
+    def test_extract_search_replace_old_text_keeps_strict_single_block_parsing(
+        self,
+    ) -> None:
+        valid = search_replace_block("line_a\nline_b", "line_c")
+        self.assertEqual(extract_search_replace_old_text(valid), "line_a\nline_b")
+
+        invalid_samples = (
+            "",
+            "plain prose",
+            f"```diff\n{valid}\n```",
+            f"{valid}\n{valid}",
+            "<<<<<<< SEARCH\n\n=======\nnew\n>>>>>>> REPLACE",
+            f"Preface\n{valid}",
+        )
+        for sample in invalid_samples:
+            with self.subTest(sample=sample):
+                self.assertIsNone(extract_search_replace_old_text(sample))
 
 
 if __name__ == "__main__":
