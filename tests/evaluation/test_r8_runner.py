@@ -1,5 +1,6 @@
 """Exercise the public command with fake HTTP and a guest boundary double."""
-from dataclasses import replace
+from dataclasses import asdict, replace
+from hashlib import sha256
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
@@ -40,10 +41,10 @@ class R8RunnerTests(unittest.TestCase):
                                 side_effect=lambda: httpx.MockTransport(self.provider)))
         self.enterContext(patch("agent.evaluation.native_nontls_container.observe", self.observe))
 
-    def invoke(self, arm="C0", budget="0.8"):
+    def invoke(self, arm="C0", budget="0.8", extra=()):
         report = run(["--real", "--confirm-real", "--arm", arm, "--cohort-dir", str(self.out),
                       "--env-file", str(self.env), "--ci-receipt", str(self.ci),
-                      "--budget-cny", budget, "--price-snapshot", str(self.price)])
+                      "--budget-cny", budget, "--price-snapshot", str(self.price), *extra])
         self.assertNotIn("sk-fixture", json.dumps(report))
         return report
 
@@ -67,16 +68,17 @@ class R8RunnerTests(unittest.TestCase):
         self.assertEqual((result["status"], result["api_requests"]), ("NOT_STARTED", 0))
         self.assertFalse(self.calls)
 
-    def panel(self):
+    def panel(self, selected=None):
         from agent.evaluation.r8_runner import Work
         from agent.evaluation.r8_controls import PANEL
         items = []
-        for pins, sha in PANEL:
+        for pins, sha in selected or PANEL:
             task, test_patch, _, _ = _synthetic_task_and_logs(pins.key)
             def bundle(root, profile):
                 path = root / "baseline"
                 _make_package_repo(path, profile.candidate_policy.editable_prefixes[0])
-                return path, {}
+                from agent.evaluation.r8_inputs import Materials
+                return Materials(path, {})
             items.append(Work(replace(task, base_commit=sha), "Update solve.", test_patch, bundle))
         return items
 
@@ -375,3 +377,219 @@ class R8RunnerTests(unittest.TestCase):
             self.assertEqual(self.invoke()["status"], "NOT_STARTED")
         self.assertFalse(self.calls)
         self.assertFalse(self.out.exists())
+
+    def main_batch(self, batch="B1", cap="2.40", arm="C0", ledger=None):
+        return self.invoke(arm, extra=["--cohort", "main16", "--batch", batch,
+                                       "--ledger-dir", str(ledger or self.root / "ledger"),
+                                       "--global-budget-cny", cap])
+
+    def test_main_rejects_overlapping_directories_before_writes(self):
+        from argparse import Namespace
+        from agent.evaluation.r8_controls import LedgerRefusal, slot_ledger
+
+        parent = self.root / "parent"
+        parent.mkdir()
+        repo = parent / "repo"
+        repo.mkdir()
+        ledger = self.root / "ledger"
+        ledger.mkdir()
+        self.enterContext(patch("agent.evaluation.r8_controls.ROOT", repo))
+        before = set(self.root.rglob("*"))
+        for directory, dest in ((ledger, ledger / "child"),
+                                (ledger, ledger / "main16-slots.jsonl"),
+                                (self.out / "nested", self.out),
+                                (parent, self.out)):
+            with self.subTest(directory=directory, dest=dest):
+                self.out = dest
+                report = self.main_batch(ledger=directory)
+                self.assertEqual(report["status"], "NOT_STARTED")
+                self.assertEqual(report["reason"], "invalid_ledger")
+                with self.assertRaisesRegex(LedgerRefusal, "invalid_ledger"):
+                    with slot_ledger(Namespace(ledger_dir=directory), Namespace(directory=dest)):
+                        self.fail("unsafe ledger opened")
+                self.assertEqual(set(self.root.rglob("*")), before)
+
+    def test_main_gates(self):
+        for kwargs in (dict(batch="B5"), dict(ledger=Path.cwd()), dict(cap="NaN"),
+                       dict(cap="0.114687"), *(dict(arm=f"C{i}") for i in range(1, 5))):
+            with self.subTest(**kwargs):
+                self.assertEqual(self.main_batch(**kwargs)["status"], "NOT_STARTED")
+        self.assertFalse(self.calls)
+        self.assertFalse(self.out.exists())
+
+    def test_unknown_blocks_other_batches(self):
+        report = self.main_batch()
+        self.assertEqual(report["stop_reason"], "unknown_spend")
+        journal = self.root / "ledger/main16-slots.jsonl"
+        claim, finish = map(json.loads, journal.read_bytes().splitlines())
+        self.assertEqual((claim["event"], finish["event"]), ("CLAIMED", "FINISHED"))
+        self.assertTrue(finish["unknown"])
+        self.assertEqual(finish["held_microcny"], report["held_microcny"])
+        self.out = self.root / "second"
+        self.assertEqual(self.main_batch("B2")["reason"], "unknown_spend")
+        self.assertEqual(len(self.calls), 1)
+
+    def test_main_shared_budget_and_slot_lock(self):
+        from agent.evaluation.r8_controls import BATCHES
+        self.usage = {"prompt_tokens": 2000, "completion_tokens": 2000, "total_tokens": 4000}
+        self.replies = iter([("ResearchStep", {"reasoning":"inspect", "hypothesis":"test"})] * 12)
+        with patch("agent.evaluation.r8_runner.load_panel", side_effect=self.panel), patch(
+                "agent.evaluation.trial_spend.MAX_REQUESTS", 1):
+            for batch, prior, count in (("B1", 0, 4), ("B2", 80000, 4), ("B3", 160000, 1)):
+                self.out = self.root / batch
+                report = self.main_batch(batch, "0.274688")
+                self.assertEqual(report["started"], count, report)
+                summary = report["global_ledger_summary"]
+                self.assertEqual(summary["prior_settled_microcny"], prior)
+                self.assertEqual(summary["global_remaining_microcny"], 274688-prior-count*20000)
+                self.assertEqual([r["task"] for r in report["trials"]], [p.task_id for p, _ in BATCHES[batch]])
+            self.assertEqual(report["stop_reason"], "budget_exhausted")
+            self.out = self.root / "next"
+            self.assertEqual(self.main_batch("B4", "0.274688")["reason"], "insufficient_global_reservation")
+            self.assertEqual(self.main_batch()["reason"], "duplicate_slot")
+            self.assertEqual(len(self.calls), 9)
+        journal = self.root / "ledger/main16-slots.jsonl"
+        journal.write_bytes(b"".join(journal.read_bytes().splitlines(True)[:-1]))
+        self.assertEqual(self.main_batch("B4")["reason"], "dangling_claim")
+        self.assertEqual(len(self.calls), 9)
+
+    def test_last_material_failure_precedes_first_claim(self):
+        panel = self.panel()
+        def missing(root, profile):
+            raise FileNotFoundError
+        panel[-1] = replace(panel[-1], bundle=missing)
+        with patch("agent.evaluation.r8_runner.load_panel", return_value=panel):
+            self.assertEqual(self.main_batch()["status"], "NOT_STARTED")
+        self.assertFalse(self.calls)
+        self.assertEqual((self.root / "ledger/main16-slots.jsonl").read_bytes(), b"")
+
+    def test_b4_specialized_runners_seal_under_isolated_model_limits(self):
+        from agent.evaluation.r8_controls import BATCHES
+        from agent.evaluation.r8_inputs import Materials, Work, ARCHIVE_SHA, SPECIAL_ROWS
+        from agent.evaluation.native_sympy14308_materials import RUNTIME_IMAGE, Sympy14308Materials
+        from agent.evaluation.native_xarray4493 import profile
+        from agent.evaluation.native_xarray4493.archive import MaterialArchive
+        from agent.evaluation.repository_observer import tree_fingerprint
+        from tests.evaluation.test_native_flask5063 import _synthetic_flask_task
+        from tests.evaluation.test_native_sympy14308 import _synthetic_sympy_task
+
+        django, flask, sympy, xarray = BATCHES["B4"]
+        self.assertEqual([p.lease_limit_seconds for p, _ in BATCHES["B4"]], [1800, 600, 600, 1800])
+        self.assertEqual(sympy[0].image, BATCHES["B3"][2][0].image)
+        panel = self.panel([django])
+
+        def pin(module, name, value):
+            self.enterContext(patch("agent.evaluation." + module + "." + name, value))
+
+        for (pins, commit), (task, test_patch), prefix in (
+            (flask, _synthetic_flask_task(), "src/flask"),
+            (sympy, _synthetic_sympy_task(), "sympy"),
+            (xarray, _synthetic_task_and_logs("xarray4094")[:2], "xarray"),
+        ):
+            task = replace(task, instance_id=pins.task_id, base_commit=commit, row_sha256=SPECIAL_ROWS[pins])
+            def bundle(root, native, task=task, test_patch=test_patch, prefix=prefix):
+                path = root / "baseline"
+                _make_package_repo(path, prefix)
+                tree = tree_fingerprint(path)
+                spec = profile.sha(profile.encoded(asdict(task)))
+                if prefix == "src/flask":
+                    pin("native_flask5063.candidate", "SPEC_SHA256", spec)
+                    pin("native_flask5063_runner", "MODEL_TREE_SHA256", tree)
+                    pin("native_flask5063_runner", "TEST_PATCH_SHA256", sha256(test_patch).hexdigest())
+                    return Materials(path)
+                if prefix == "sympy":
+                    pin("native_sympy14308_runner", "MODEL_TREE_SHA256", tree)
+                    return Materials(path, sympy=Sympy14308Materials(
+                        RUNTIME_IMAGE, "3.6.13", task, tree, b"source", b"wheel", test_patch))
+                pin("native_xarray4493.profile", "SPEC", spec)
+                pin("native_xarray4493.profile", "BASELINE", tree)
+                pin("native_xarray4493.profile", "TEST_PATCH", profile.sha(test_patch))
+                pin("native_xarray4493.profile", "MATERIAL_MANIFEST", profile.sha(b"manifest"))
+                archive = MaterialArchive(root / "archive", ARCHIVE_SHA, 1, profile.MATERIAL_MANIFEST)
+                return Materials(path, archive=archive, manifest=b"manifest", materials_root=root / "materials")
+            panel.append(Work(task, "Inspect solve.", test_patch, bundle))
+
+        self.replies = iter([("ResearchStep", {"reasoning":"inspect", "hypothesis":"test"})] * 4)
+        with patch("agent.evaluation.r8_runner.load_panel", return_value=panel), patch(
+                "agent.evaluation.trial_spend.MAX_REQUESTS", 1):
+            report = self.main_batch("B4")
+        self.assertEqual((report["status"], report["api_requests"]), ("COMPLETED", 4), report)
+        self.assertTrue(report["owner_sealed"])
+        for i, receipt in enumerate(report["trials"], 1):
+            self.assertEqual(receipt["cleanup_status"], "CLEANED")
+            self.assertTrue(receipt["owner_sealed"])
+            self.assertEqual(receipt["api_requests"], 1)
+            self.assertEqual(receipt["settled_microcny"], 260)
+            self.assertFalse(receipt["resolved"])
+            self.assertEqual(json.loads((self.out / f"trial-{i}.json").read_bytes()),
+                             json.loads(json.dumps(receipt)))
+        self.assertEqual([row["p2p_count"] for row in report["trials"]][1:3], [55, 113])
+
+    def test_xarray4094_binds_pandas_and_support_before_resolving(self):
+        from agent.evaluation import native_xarray4094
+        from agent.evaluation.r8_controls import BATCHES
+        from agent.evaluation.r8_inputs import build_materials
+        from agent.evaluation.repository_observer import tree_fingerprint
+        panel = self.panel(BATCHES["B3"])
+        pandas = self.root / "pandas"
+        pandas.mkdir()
+        (pandas / "version").write_bytes(b"1.4.4")
+
+        def recipe(task_id, task, image, cache, root):
+            _make_package_repo(root / "baseline", "xarray")
+            return root / "baseline", {"observer.py": b"fixture"}, pandas
+
+        def bundle(root, profile):
+            return build_materials(root, profile, build=recipe, task=panel[0].task, image={},
+                                   cache=self.root, patch=panel[0].test_patch, pins=profile.pins)
+
+        def observe(prepared, lease, **kwargs):
+            self.assertEqual(kwargs["pandas_root"], pandas)
+            self.assertEqual((prepared.inputs / "observer.py").read_bytes(), b"fixture")
+            return dict(self.observe(prepared, lease, **kwargs),
+                        pandas144_tree_sha256=native_xarray4094.TREE_SHA256)
+
+        panel[0] = replace(panel[0], bundle=bundle)
+        self.replies = iter([
+            ("ResearchStep", {"reasoning":"inspect", "hypothesis":"check solve"}),
+            ("ResearchEvaluation", {"reasoning":"ok", "is_valid":True}), "update solve",
+            json.dumps({"tasks":[{"file_path":"xarray/core.py", "logical_task":"solve",
+                                  "atomic_tasks":[{"atomic_task":"update solve"}]}]}),
+            "review", "<<<<<<< SEARCH\n    return 1\n=======\n    return 3\n>>>>>>> REPLACE",
+        ])
+        with patch("agent.evaluation.r8_runner.load_panel", return_value=panel), patch(
+                "agent.evaluation.native_nontls_container.observe", observe):
+            self.assertEqual(self.main_batch("B3")["status"], "NOT_STARTED")
+            self.assertFalse(self.calls)
+            self.out = self.root / "valid"
+            with patch.object(native_xarray4094, "TREE_SHA256", tree_fingerprint(pandas)):
+                report = self.main_batch("B3", "0.114688")
+        self.assertEqual((report["started"], report["resolved"]), (1, 1), report["trials"][0])
+        self.assertEqual(report["stop_reason"], "budget_exhausted")
+
+    def test_global_cap_at_worst_case_across_four_batches(self):
+        from agent.evaluation.r8_controls import BATCHES
+        directory = self.root / "ledger"
+        directory.mkdir()
+        journal = directory / "main16-slots.jsonl"
+        for i, batch in enumerate(BATCHES):
+            self.out = self.root / batch
+            if i < 3:
+                # Stop after replay, before any task. Inspect admission via the public ledger context.
+                from argparse import Namespace
+                from agent.evaluation.r8_controls import slot_ledger
+                args = Namespace(ledger_dir=directory, batch=batch)
+                approval = Namespace(directory=self.out, global_budget=2_400_000, budget=800_000,
+                                     revision=AgentCodeRevision("a"*40, AgentRevisionStatus.KNOWN))
+                with slot_ledger(args, approval) as ledger:
+                    self.assertEqual(ledger.effective, 800_000)
+                    for pins, _ in BATCHES[batch]:
+                        ledger.append("CLAIMED", pins.task_id)
+                        ledger.append("FINISHED", pins.task_id, settled_microcny=200_000,
+                                      held_microcny=0, unknown=False, status="finished",
+                                      resolved=False, cleanup_status="CLEANED")
+            else:
+                self.assertEqual(self.main_batch(batch)["reason"], "insufficient_global_reservation")
+        self.assertEqual(sum(json.loads(line).get("settled_microcny", 0)
+                             for line in journal.read_bytes().splitlines()), 2_400_000)
+        self.assertFalse(self.calls)

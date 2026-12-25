@@ -7,6 +7,8 @@ from math import isfinite
 import re
 from typing import Iterable
 
+from agent.evaluation.native_result import REVIEWED_BASELINE_ERROR_POLICIES
+
 
 @dataclass(frozen=True)
 class Request:
@@ -63,6 +65,9 @@ class Trial:
         return self.cleanup == "CLEANED" and self.seal == expected
 
     def resolved(self) -> bool:
+        # The bound native audit also verifies row identity and baseline diagnostics.
+        policy = REVIEWED_BASELINE_ERROR_POLICIES.get(self.task)
+        allowed = policy.allowed_cases if policy else ()
         return (
             self.state == "finished" and self.graph_completed is True
             and self.accepted is True and self.audited is True
@@ -72,7 +77,8 @@ class Trial:
             and bool(self.expected_f2p) and self.expected_p2p is not None
             and sorted(self.expected_f2p) == sorted(c.case_id for c in self.f2p)
             and sorted(self.expected_p2p) == sorted(c.case_id for c in self.p2p)
-            and all(c.baseline == "FAILED" and c.post == "PASSED" for c in self.f2p)
+            and all(c.post == "PASSED" and (c.baseline == "FAILED" or
+                    (c.baseline == "ERROR" and c.case_id in allowed)) for c in self.f2p)
             and all(c.baseline == c.post == "PASSED" for c in self.p2p)
         )
 

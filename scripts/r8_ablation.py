@@ -11,6 +11,9 @@ EXACT_PUBLIC_PUSH_AND_CI_RECEIPT for the clean private_source_sha, with
 public_commit_sha, target https://github.com/bbandcc/swe-agent-core, ci_run_id,
 ci_status completed, ci_conclusion, ubuntu_conclusion and windows_conclusion
 all success. Both receipts must be independently verified by the operator.
+For --cohort main16 use C0, --batch B1 through B4, the SAME external
+--ledger-dir for all four batches, and --global-budget-cny (e.g. 2.40
+with --budget-cny 0.80). Each batch needs its own fresh --cohort-dir.
 """
 
 import argparse
@@ -30,6 +33,10 @@ from agent.verification import VerificationSpec
 def run(argv=None) -> dict:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--arm", choices=ARMS, default="C0")
+    parser.add_argument("--cohort", choices=("panel4", "main16"), default="panel4")
+    parser.add_argument("--batch")
+    parser.add_argument("--ledger-dir", type=Path)
+    parser.add_argument("--global-budget-cny")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--dry-run", action="store_true")
     modes.add_argument("--fake-model", action="store_true")

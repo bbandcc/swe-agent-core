@@ -1,17 +1,25 @@
-"""Trusted local inputs. No HTTP, output creation or credential mutation here."""
+"""Local admission and exclusive main16 slot accounting. No HTTP or credential mutation."""
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, DecimalException
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 import stat
+from types import MappingProxyType
 
 from pydantic import SecretStr
 
 from agent.config import ModelSettings
-from agent.evaluation.native_nontls_profile import ASTROPY14995, PYLINT7228, SKLEARN13142, SPHINX8435
+from agent.evaluation.benchmark_budget_resume import BatchJournalLock
+from agent.evaluation.native_nontls_profile import (
+    ASTROPY6938, ASTROPY14995, DJANGO13768, DJANGO15252, FLASK5063, MATPLOTLIB23913,
+    MATPLOTLIB25079, PYLINT7228, SKLEARN13142, SKLEARN13496, SPHINX7975, SPHINX8435,
+    SYMPY14308, SYMPY18835, XARRAY4094, XARRAY4493,
+)
 from agent.evaluation.pilot_spend import (
     FLASH_WIRE_IDS, INPUT_TOKENS, OUTPUT_TOKENS, RESERVE_MICROCNY,
 )
@@ -32,6 +40,28 @@ PANEL = (
     (PYLINT7228, "d597f252915ddcaaa15ccdfcb35670152cb83587"),
     (ASTROPY14995, "b16c7d12ccbc7b2d20364b89fb44285bcbfede54"),
 )
+
+BATCHES = MappingProxyType({
+    "B1": PANEL,
+    "B2": (
+        (ASTROPY6938, "c76af9ed6bb89bfba45b9f5bc1e635188278e2fa"),
+        (SPHINX7975, "4ec6cbe341fd84468c448e20082c778043bbea4b"),
+        (MATPLOTLIB23913, "5c4595267ccd3daf78f5fd05693b7ecbcd575c1e"),
+        (MATPLOTLIB25079, "66f7956984cbfc3647e867c6e5fde889a89c64ef"),
+    ),
+    "B3": (
+        (XARRAY4094, "a64cf2d5476e7bbda099b34c40b7be1880dbd39a"),
+        (DJANGO15252, "361bb8f786f112ee275be136795c0b1ecefff928"),
+        (SKLEARN13496, "3aefc834dce72e850bff48689bea3c7dff5f3fad"),
+        (SYMPY18835, "516fa83e69caf1e68306cfc912a13f36c434d51c"),
+    ),
+    "B4": (
+        (DJANGO13768, "965d2d95c630939b53eb60d9c169f5dfc77ee0c6"),
+        (FLASK5063, "182ce3dd15dfa3537391c3efaf9c3ff407d134d4"),
+        (SYMPY14308, "fb536869fb7aa28b2695ad7a3b70949926b291c4"),
+        (XARRAY4493, "a5f53e203c52a7605d5db799864046471115d04f"),
+    ),
+})
 
 
 def arm_config(base: RunConfig, arm: str) -> RunConfig:
@@ -62,6 +92,18 @@ class Approval:
     price_sha256: str
     receipt_sha256: str
     arm: str
+    global_budget: int | None = None
+
+
+def _overlaps(left, right):
+    return left.is_relative_to(right) or right.is_relative_to(left)
+
+
+def _outside(path):
+    return (path.is_absolute() and ".." not in path.parts and not _overlaps(path, ROOT)
+            and path.parent.is_dir() and not _legacy(path) and not _legacy(path.resolve())
+            and not any(p.is_symlink() or p.is_junction() for p in (path, *path.parents))
+            and path.resolve() == path)
 
 
 def _regular(path):
@@ -159,11 +201,25 @@ def admit(args):
             if path and (_legacy(path) or _legacy(path.resolve())):
                 return refused("legacy_ledger")
         dest = args.cohort_dir
-        if dest and (not dest.is_absolute() or ".." in dest.parts or dest.exists()
-                     or dest.is_relative_to(ROOT) or not dest.parent.is_dir()
-                     or any(p.is_symlink() or p.is_junction() for p in (dest, *dest.parents))
-                     or dest.resolve() != dest):
+        if dest and (dest.exists() or not _outside(dest)):
             return refused("invalid_cohort")
+        global_budget = None
+        ledger = args.ledger_dir
+        if args.cohort == "main16":
+            if not args.real or args.arm != "C0" or args.batch not in BATCHES:
+                return refused("invalid_main_batch")
+            if (not ledger or not _outside(ledger) or (dest and _overlaps(ledger, dest))
+                    or (ledger.exists() and not ledger.is_dir())):
+                return refused("invalid_ledger")
+            reason = "invalid_global_budget"
+            cap = Decimal(args.global_budget_cny)
+            if not cap.is_finite() or cap <= 0 or cap.as_tuple().exponent < -6 or cap.adjusted() > 18:
+                return refused(reason)
+            global_budget = int(cap * 1_000_000)
+            if global_budget < RESERVE_MICROCNY:
+                return refused("insufficient_global_reservation")
+        elif any(v is not None for v in (ledger, args.batch, args.global_budget_cny)):
+            return refused("unexpected_main_options")
         reason = "invalid_budget"
         if args.budget_cny is not None:
             budget = Decimal(args.budget_cny)
@@ -187,6 +243,93 @@ def admit(args):
         reason = "invalid_price"
         price = _price(args.price_snapshot, budget)
         reason = "invalid_env"
-        return Approval(dest, revision, _model(args.env_file), int(limit), price, receipt, args.arm)
+        return Approval(dest, revision, _model(args.env_file), int(limit), price, receipt, args.arm, global_budget)
     except (OSError, RuntimeError, KeyError, TypeError, ValueError, DecimalException):
         return refused(reason)
+
+
+class LedgerRefusal(ValueError):
+    """Only constant, operator-safe reasons may cross the dispatch boundary."""
+
+
+@dataclass
+class SlotLedger:
+    path: Path
+    batch: str
+    revision: str
+    prior: int
+    budget: int
+    effective: int
+    contents: bytes
+
+    def append(self, event, task_id, **fields):
+        row = dict(event=event, task_id=task_id, batch_id=self.batch, revision=self.revision,
+                   timestamp=datetime.now(timezone.utc).isoformat(), **fields)
+        data = (json.dumps(row, allow_nan=False) + "\n").encode()
+        if not _outside(self.path.parent):
+            raise ValueError
+        if _regular(self.path) != self.contents:
+            raise ValueError("ledger changed under lock")
+        with self.path.open("ab") as stream:
+            if stream.write(data) != len(data):
+                raise OSError("partial ledger write")
+            stream.flush()
+            os.fsync(stream.fileno())
+        self.contents += data
+
+
+def _history(raw, batch):
+    if raw and not raw.endswith(b"\n"):
+        raise LedgerRefusal("partial_ledger")
+    used, pending, prior = set(), None, 0
+    for line in raw.splitlines():
+        row = json.loads(line, object_pairs_hook=_unique)
+        if type(row) is not dict:
+            raise LedgerRefusal("invalid_ledger")
+        if row.get("unknown", False) is not False:
+            raise LedgerRefusal("unknown_spend")
+        task = row["task_id"]
+        key = (task, row["batch_id"], row["revision"])
+        if (task not in {p.task_id for p, _ in BATCHES[key[1]]}
+                or not re.fullmatch("[0-9a-f]{40}", key[2])
+                or datetime.fromisoformat(row["timestamp"]).tzinfo is None):
+            raise LedgerRefusal("invalid_ledger")
+        if row["event"] == "CLAIMED" and pending is None and task not in used:
+            pending = key
+            used.add(task)
+        elif row["event"] == "FINISHED" and pending == key:
+            cost = row["settled_microcny"]
+            if (type(cost) is not int or not 0 <= cost <= TRIAL_LIMIT_MICROCNY
+                    or type(row["held_microcny"]) is not int or row["held_microcny"] != 0
+                    or row["unknown"] is not False or type(row["resolved"]) is not bool
+                    or row["status"] != "finished" or row["cleanup_status"] != "CLEANED"):
+                raise LedgerRefusal("unsettled_ledger")
+            prior += cost
+            pending = None
+        else:
+            raise LedgerRefusal("invalid_ledger")
+    if pending:
+        raise LedgerRefusal("dangling_claim")
+    if used.intersection(p.task_id for p, _ in BATCHES[batch]):
+        raise LedgerRefusal("duplicate_slot")
+    return prior
+
+
+@contextmanager
+def slot_ledger(args, approval):
+    """Serialize the complete batch, including balance replay and crash recovery checks."""
+    directory = args.ledger_dir
+    if not _outside(directory) or _overlaps(directory, approval.directory):
+        raise LedgerRefusal("invalid_ledger")
+    directory.mkdir(mode=0o700, exist_ok=True)
+    path = directory / "main16-slots.jsonl"
+    fresh = not (directory / "batch-owner.lock").exists()
+    with closing(BatchJournalLock(directory, create=fresh)):
+        if fresh and not path.exists():
+            path.touch(mode=0o600, exist_ok=False)
+        raw = _regular(path)
+        prior = _history(raw, args.batch)
+        effective = min(approval.budget, approval.global_budget - prior)
+        if effective < RESERVE_MICROCNY:
+            raise LedgerRefusal("insufficient_global_reservation")
+        yield SlotLedger(path, args.batch, approval.revision.commit_sha, prior, approval.global_budget, effective, raw)

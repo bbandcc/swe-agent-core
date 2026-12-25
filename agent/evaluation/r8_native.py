@@ -12,6 +12,12 @@ from langchain_deepseek import ChatDeepSeek
 from langgraph.checkpoint.sqlite import SqliteSaver
 
 from agent.evaluation import native_nontls_lease as ownership
+from agent.evaluation.native_flask5063.candidate import member_spec
+from agent.evaluation.native_flask5063_runner import NativeFlask5063Runner
+from agent.evaluation.native_nontls_profile import FLASK5063, SYMPY14308, XARRAY4493
+from agent.evaluation.native_sympy14308_runner import NativeSympy14308Runner
+from agent.evaluation.native_xarray4493 import candidate, container
+from agent.evaluation.native_xarray4493_runner import NativeXarray4493Runner
 from agent.evaluation.native_generic_candidate import prepare_generic_candidate
 from agent.evaluation.native_generic_runner import GenericNoTlsNativeRunner, reviewed_runner_profile_for_task
 from agent.evaluation.native_graph import native_graph_factory
@@ -44,7 +50,7 @@ class _MeasuredEditor:
         return result
 
 
-def _dependencies(config, profile, client, edits):
+def _dependencies(config, policy, client, edits):
     def factory(settings, *, max_output_tokens, request_timeout_seconds, max_retries):
         if max_retries != 0 or max_output_tokens != 2048:
             raise ValueError("unapproved model limits")
@@ -55,7 +61,7 @@ def _dependencies(config, profile, client, edits):
         )
 
     dependencies = build_repository_runtimes(
-        config.model, config.workspace_root, model_factory=factory, policy=profile.candidate_policy, json_plan=True,
+        config.model, config.workspace_root, model_factory=factory, policy=policy, json_plan=True,
     )
     original = dependencies.developer.edit_executor
     developer = replace(dependencies.developer, edit_executor=lambda: _MeasuredEditor(original(), edits))
@@ -88,37 +94,62 @@ def _cases(ids, observations):
     return tuple(Case(name, before.get(name, "UNKNOWN"), after.get(name, "NOT_RUN")) for name in ids)
 
 
+def _runner(work, materials, profile, identity, model_sha, **roots):
+    task = work.task
+    if task.instance_id == FLASK5063.task_id:
+        return NativeFlask5063Runner(task, identity, test_patch=work.test_patch, **roots)
+    if task.instance_id == SYMPY14308.task_id:
+        return NativeSympy14308Runner(materials.sympy, identity, **roots)
+    if task.instance_id == XARRAY4493.task_id:
+        return NativeXarray4493Runner(
+            task, identity, materials_root=materials.materials_root, material_manifest=materials.manifest,
+            test_patch=work.test_patch, execution_deadline=roots["lease"]["deadline"], **roots,
+        )
+
+    def prepare(snapshot, directory, end):
+        return prepare_generic_candidate(
+            profile, snapshot, baseline_root=materials.baseline, task=task, test_patch=work.test_patch,
+            directory=directory, execution_deadline=end, expected_model_tree_sha256=model_sha,
+            support_files=materials.support,
+        )
+
+    return GenericNoTlsNativeRunner(
+        profile, task, identity, expected_model_tree_sha256=model_sha, prepare_candidate=prepare,
+        expected_image=profile.pins.image, pandas_root=materials.pandas_root, **roots,
+    )
+
+
 def run_native(work, base, revision, root, client, trial):
     task = work.task
     profile = reviewed_runner_profile_for_task(task)
-    pins = profile.pins
+    special = task.instance_id == XARRAY4493.task_id
+    pins = XARRAY4493 if special else profile.pins
+    policy = candidate.fixed_policy() if special else profile.candidate_policy
     start = monotonic()
-    baseline, support = work.bundle(root, profile)
+    materials = work.prepared or work.bundle(root, profile)
+    baseline = materials.baseline
     generation, runtime, owner = root / "generation", root / "runtime", root / "owner"
-    limit = profile.candidate_policy.max_entries
+    limit = policy.max_entries
     model_sha = tree_fingerprint(baseline, max_entries=limit)
     shutil.copytree(baseline, generation)
     identity = RunIdentity("r8-" + uuid4().hex, "thread-" + uuid4().hex,
                            task.instance_id, WorkspaceIdentity.from_root(generation))
     edits = {}
 
-    def prepare(snapshot, directory, end):
-        return prepare_generic_candidate(
-            profile, snapshot, baseline_root=baseline, task=task, test_patch=work.test_patch,
-            directory=directory, execution_deadline=end, expected_model_tree_sha256=model_sha,
-            support_files=support,
-        )
-
+    if special:
+        owner_context = container.lease_owner(owner, execution_deadline=monotonic() + pins.lease_limit_seconds,
+                                              material_archive=materials.archive)
+    else:
+        owner_context = ownership.lease_owner(owner, pins=pins, timeout_seconds=pins.lease_limit_seconds)
     try:
-        with ownership.lease_owner(owner, pins=pins, timeout_seconds=pins.lease_limit_seconds) as lease:
-            runner = GenericNoTlsNativeRunner(
-                profile, task, identity, baseline_root=baseline, generation_root=generation,
+        with owner_context as lease:
+            runner = _runner(
+                work, materials, profile, identity, model_sha, baseline_root=baseline, generation_root=generation,
                 control_root=root / "control", runtime_root=runtime, lease=lease, owner_root=owner,
-                expected_model_tree_sha256=model_sha, prepare_candidate=prepare, expected_image=pins.image,
             )
             config = replace(base, workspace_root=generation, runtime_root=runtime,
-                             verification_specs=(runner.spec,))
-            deps = _dependencies(config, profile, client, edits)
+                             timeout_seconds=pins.lease_limit_seconds - 100, verification_specs=(runner.spec,))
+            deps = _dependencies(config, policy, client, edits)
             config = replace(config, access_policy=deps.access_policy)
             request = StartRequest(identity, semantic_config_digest(config), revision)
             sink = JsonlEventSink(runtime)
@@ -133,7 +164,9 @@ def run_native(work, base, revision, root, client, trial):
 
     state = result.state or {}
     audit = runner.bind_attempts(result, runtime_root=runtime)
-    observations = runner.observed_attempts
+    observations = tuple(runner.native_attempts) if special else runner.observed_attempts
+    if pins is FLASK5063:
+        task = member_spec(task)
     seal = state.get("native_resource_seal")
     persisted = _checkpoint(runtime, identity, state)
     cleaned = (persisted and seal == dict(profile=pins.key, status="CLEANED", code="owner_sealed")

@@ -164,3 +164,66 @@ class RunnerTests(unittest.TestCase):
                     self.assertTrue(trial["task"].startswith("fixture/"))
                     self.assertEqual(trial["cleanup"], "CLEANED")
                     self.assertEqual(trial["p2p"][0]["post"], "PASSED")
+
+
+class MainCohortTests(unittest.TestCase):
+    def test_frozen_batches(self):
+        from agent.evaluation.r8_controls import BATCHES, PANEL
+        self.assertEqual(BATCHES["B1"], PANEL)
+        self.assertEqual(list(BATCHES), ["B1", "B2", "B3", "B4"])
+        ids = [pins.task_id for batch in BATCHES.values() for pins, _ in batch]
+        self.assertEqual([task.split("-")[-1] for task in ids],
+                         "8435 13142 7228 14995 6938 7975 23913 25079 4094 15252 13496 18835 13768 5063 14308 4493".split())
+        self.assertEqual(len(set(ids)), 16)
+        self.assertTrue(set(ids).isdisjoint({"psf__requests-3362", "pallets__flask-4045",
+                                             "pytest-dev__pytest-9359", "mwaskom__seaborn-3010"}))
+
+    def test_historical_ledger_is_read_only_and_excludes_used_slots(self):
+        from unittest.mock import patch
+        from hashlib import sha256
+        from agent.evaluation import r8_inputs
+        from agent.evaluation.r8_controls import BATCHES
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "batch.jsonl"
+            raw = b'{"task_id":"psf__requests-3362"}\n'
+            path.write_bytes(raw)
+            with self.assertRaises(ValueError):
+                r8_inputs.check_legacy(path, BATCHES["B1"])
+            with patch.object(r8_inputs, "LEDGER_SHA", sha256(raw).hexdigest()):
+                r8_inputs.check_legacy(path, BATCHES["B1"])
+                from agent.evaluation.native_nontls_profile import FLASK5063
+                raw = json.dumps({"task_id": FLASK5063.task_id}).encode()
+                path.write_bytes(raw)
+                with patch.object(r8_inputs, "LEDGER_SHA", sha256(raw).hexdigest()), self.assertRaises(ValueError):
+                    r8_inputs.check_legacy(path, BATCHES["B4"])
+                self.assertEqual(path.read_bytes(), raw)
+
+    def test_xarray4493_requires_original_archive_and_manifest(self):
+        from unittest.mock import patch
+        from agent.evaluation.native_nontls_profile import XARRAY4493
+        from agent.evaluation.native_xarray4493 import profile
+        from agent.evaluation.native_xarray4493.archive import MaterialArchive
+        from agent.evaluation import r8_inputs
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            materials = root / "x4a-e9a64ab917/i"
+            materials.mkdir(parents=True)
+            (materials / "manifest.json").write_bytes(b"wrong")
+            for digest in ("0"*64, r8_inputs.ARCHIVE_SHA):
+                archive = MaterialArchive(root / "fixed-materials.tar", digest, 4, profile.MATERIAL_MANIFEST)
+                with patch.object(r8_inputs, "validate_materials"), patch.object(
+                        r8_inputs, "validate_material_archive", return_value=archive), self.assertRaises(ValueError):
+                    r8_inputs.build_materials(root, None, build=None, task=None, image={}, cache=root,
+                                              patch=b"wrong", pins=XARRAY4493)
+            self.assertFalse((root / "baseline").exists())
+
+    def test_error_baselines_only_for_reviewed_native_cases(self):
+        trial = Trial(task="sympy__sympy-18835", digest="a"*64, state="finished", graph_completed=True,
+                      accepted=True, audited=True, checked_sha256="b"*64, final_sha256="b"*64,
+                      cleanup="CLEANED", seal="owner_sealed", expected_p2p=(),
+                      expected_f2p=("test_uniq",), f2p=(Case("test_uniq", "ERROR", "PASSED"),))
+        self.assertTrue(trial.resolved())
+        self.assertFalse(replace(trial, task="other").resolved())
+        self.assertFalse(replace(trial, audited=False).resolved())
+        self.assertFalse(replace(trial, expected_f2p=("other",),
+                                 f2p=(Case("other", "ERROR", "PASSED"),)).resolved())
