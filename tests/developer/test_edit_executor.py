@@ -2,7 +2,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from agent.developer.editing import DeveloperEditExecutor
+from agent.developer.editing import (
+    DeveloperEditExecutor,
+    SearchReplaceParseErrorCode,
+    classify_search_replace_failure,
+)
 from agent.editing import EditErrorCode, EditStatus, WorkspaceEditor
 
 
@@ -133,6 +137,274 @@ class DeveloperEditExecutorTests(unittest.TestCase):
             self.assertEqual(result.status, EditStatus.REJECTED)
             self.assertEqual(result.error_code, EditErrorCode.PATH_INVALID)
             self.assertFalse((root.parent / "secret.txt").exists())
+
+    def test_classifies_search_replace_parse_failures_without_echoing_model_output(
+        self,
+    ) -> None:
+        secret = "SECRET-CANARY-987654321"
+        cases = (
+            (
+                SearchReplaceParseErrorCode.PSEUDO_TOOL_CALL,
+                f"[UNTRUSTED TOOL CALL]\ncall_id: c1\ntool_name: get_raw_file_content\narguments: {secret}",
+            ),
+            (
+                SearchReplaceParseErrorCode.EMPTY_RESPONSE,
+                "   \n\t  ",
+            ),
+            (
+                SearchReplaceParseErrorCode.MARKDOWN_FENCE,
+                f"```diff\n{search_replace_block('old', secret)}\n```",
+            ),
+            (
+                SearchReplaceParseErrorCode.MARKDOWN_FENCE,
+                f"Here is the patch:\n```python\n{search_replace_block('old', secret)}\n```",
+            ),
+            (
+                SearchReplaceParseErrorCode.MULTIPLE_BLOCKS,
+                f"{search_replace_block('old', secret)}\n{search_replace_block('old', 'other')}",
+            ),
+            (
+                SearchReplaceParseErrorCode.MISSING_MARKERS,
+                f"<<<<<<< SEARCH\nold\n=======\n{secret}",
+            ),
+            (
+                SearchReplaceParseErrorCode.MISSING_MARKERS,
+                f"Just prose mentioning {secret} with no markers.",
+            ),
+            (
+                SearchReplaceParseErrorCode.EXTRA_PROSE,
+                f"Note {secret}:\n{search_replace_block('old', 'new')}",
+            ),
+            (
+                SearchReplaceParseErrorCode.EXTRA_PROSE,
+                f"{search_replace_block('old', 'new')}\nTrailing note {secret}",
+            ),
+            (
+                SearchReplaceParseErrorCode.MULTIPLE_SEPARATORS,
+                f"<<<<<<< SEARCH\nold\n=======\nmid {secret}\n=======\nnew\n>>>>>>> REPLACE",
+            ),
+            (
+                SearchReplaceParseErrorCode.EMPTY_OLD_TEXT,
+                f"<<<<<<< SEARCH\n\n=======\n{secret}\n>>>>>>> REPLACE",
+            ),
+            (
+                SearchReplaceParseErrorCode.EMPTY_OLD_TEXT,
+                f"<<<<<<< SEARCH\n=======\n{secret}\n>>>>>>> REPLACE",
+            ),
+            (
+                SearchReplaceParseErrorCode.MALFORMED_BLOCK,
+                f">>>>>>> REPLACE\nold\n=======\n{secret}\n<<<<<<< SEARCH",
+            ),
+        )
+        for expected_subcode, model_output in cases:
+            with (
+                self.subTest(expected_subcode=expected_subcode, model_output=model_output),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                target = root / "app.py"
+                target.write_text("old\n", encoding="utf-8", newline="")
+                executor = DeveloperEditExecutor(WorkspaceEditor(root))
+
+                self.assertEqual(
+                    classify_search_replace_failure(model_output),
+                    expected_subcode,
+                )
+
+                apply_result = executor.apply(
+                    executor.prepare("app.py"),
+                    model_output,
+                    task_id="task-1.step-1",
+                )
+                self.assertEqual(apply_result.status, EditStatus.REJECTED)
+                self.assertEqual(
+                    apply_result.error_code, EditErrorCode.INVALID_MODEL_RESPONSE
+                )
+                self.assertTrue(
+                    apply_result.message.startswith(
+                        "Expected exactly one complete SEARCH/REPLACE block and no prose."
+                    )
+                )
+                self.assertIn(
+                    f"[parse_subcode={expected_subcode.value}]",
+                    apply_result.message,
+                )
+                self.assertNotIn(secret, apply_result.message)
+
+                started = executor.begin("app.py")
+                assert started.transaction is not None
+                staged = executor.stage(
+                    started.transaction,
+                    model_output,
+                    task_id="task-1.step-1",
+                )
+                self.assertFalse(staged.ok)
+                assert staged.edit_result is not None
+                self.assertEqual(staged.edit_result.status, EditStatus.REJECTED)
+                self.assertEqual(
+                    staged.edit_result.error_code,
+                    EditErrorCode.INVALID_MODEL_RESPONSE,
+                )
+                self.assertIn(
+                    f"[parse_subcode={expected_subcode.value}]",
+                    staged.edit_result.message,
+                )
+                self.assertNotIn(secret, staged.edit_result.message)
+                self.assertEqual(target.read_text(encoding="utf-8"), "old\n")
+
+    def test_valid_block_containing_fence_or_marker_text_is_still_accepted(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "notes.md"
+            target.write_text(
+                "```txt\n[UNTRUSTED TOOL CALL]\nold\n```\n",
+                encoding="utf-8",
+                newline="",
+            )
+            executor = DeveloperEditExecutor(WorkspaceEditor(root))
+            block = search_replace_block(
+                "```txt\n[UNTRUSTED TOOL CALL]\nold\n```",
+                "```txt\n[UNTRUSTED TOOL CALL]\nnew\n```",
+            )
+
+            self.assertIsNone(classify_search_replace_failure(block))
+            result = executor.apply(
+                executor.prepare("notes.md"),
+                block,
+                task_id="task-1.step-1",
+            )
+            self.assertEqual(result.status, EditStatus.APPLIED)
+            self.assertEqual(
+                target.read_text(encoding="utf-8"),
+                "```txt\n[UNTRUSTED TOOL CALL]\nnew\n```\n",
+            )
+
+    def test_rejects_consecutive_separators_and_embedded_marker_lines(
+        self,
+    ) -> None:
+        secret = "SECRET-EMBEDDED-MARKER-777"
+        cases = (
+            (
+                SearchReplaceParseErrorCode.MULTIPLE_SEPARATORS,
+                f"<<<<<<< SEARCH\nold\n=======\n=======\nnew {secret}\n>>>>>>> REPLACE",
+            ),
+            (
+                SearchReplaceParseErrorCode.MULTIPLE_BLOCKS,
+                f"<<<<<<< SEARCH\nold\n=======\nnew {secret}\n<<<<<<< SEARCH\nmore\n>>>>>>> REPLACE",
+            ),
+            (
+                SearchReplaceParseErrorCode.MULTIPLE_BLOCKS,
+                f"<<<<<<< SEARCH\nold\n=======\nnew {secret}\n>>>>>>> REPLACE\nmore\n>>>>>>> REPLACE",
+            ),
+            (
+                SearchReplaceParseErrorCode.MULTIPLE_BLOCKS,
+                f"<<<<<<< SEARCH\nold\n<<<<<<< SEARCH\n{secret}\n=======\nnew\n>>>>>>> REPLACE",
+            ),
+            (
+                SearchReplaceParseErrorCode.MULTIPLE_BLOCKS,
+                f"<<<<<<< SEARCH\nold\n>>>>>>> REPLACE\n{secret}\n=======\nnew\n>>>>>>> REPLACE",
+            ),
+        )
+        for expected_subcode, model_output in cases:
+            with (
+                self.subTest(expected_subcode=expected_subcode, model_output=model_output),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                target = root / "app.py"
+                target.write_text("old\n", encoding="utf-8", newline="")
+                executor = DeveloperEditExecutor(WorkspaceEditor(root))
+
+                self.assertEqual(
+                    classify_search_replace_failure(model_output),
+                    expected_subcode,
+                )
+
+                apply_result = executor.apply(
+                    executor.prepare("app.py"),
+                    model_output,
+                    task_id="task-1.step-1",
+                )
+                self.assertEqual(apply_result.status, EditStatus.REJECTED)
+                self.assertEqual(
+                    apply_result.error_code,
+                    EditErrorCode.INVALID_MODEL_RESPONSE,
+                )
+                self.assertIn(
+                    f"[parse_subcode={expected_subcode.value}]",
+                    apply_result.message,
+                )
+                self.assertNotIn(secret, apply_result.message)
+
+                started = executor.begin("app.py")
+                assert started.transaction is not None
+                staged = executor.stage(
+                    started.transaction,
+                    model_output,
+                    task_id="task-1.step-1",
+                )
+                self.assertFalse(staged.ok)
+                assert staged.edit_result is not None
+                self.assertEqual(staged.edit_result.status, EditStatus.REJECTED)
+                self.assertEqual(
+                    staged.edit_result.error_code,
+                    EditErrorCode.INVALID_MODEL_RESPONSE,
+                )
+                self.assertIn(
+                    f"[parse_subcode={expected_subcode.value}]",
+                    staged.edit_result.message,
+                )
+                self.assertNotIn(secret, staged.edit_result.message)
+                self.assertEqual(target.read_text(encoding="utf-8"), "old\n")
+
+    def test_accepts_empty_replacement_to_delete_lines_in_apply_and_stage(
+        self,
+    ) -> None:
+        delete_block = "<<<<<<< SEARCH\nold line\n=======\n>>>>>>> REPLACE"
+        self.assertIsNone(classify_search_replace_failure(delete_block))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "app.py"
+            target.write_text(
+                "keep\nold line\nend\n", encoding="utf-8", newline=""
+            )
+            executor = DeveloperEditExecutor(WorkspaceEditor(root))
+
+            started = executor.begin("app.py")
+            assert started.transaction is not None
+            staged = executor.stage(
+                started.transaction,
+                delete_block,
+                task_id="task-1.step-1",
+            )
+            self.assertTrue(staged.ok, staged.edit_result)
+            assert staged.transaction is not None
+            self.assertEqual(staged.transaction.working_content, "keep\n\nend\n")
+            committed = executor.commit(staged.transaction)
+            self.assertEqual(committed.status, EditStatus.APPLIED)
+            self.assertEqual(
+                target.read_text(encoding="utf-8"), "keep\n\nend\n"
+            )
+
+        delete_with_newline = "<<<<<<< SEARCH\nold line\n\n=======\n>>>>>>> REPLACE"
+        self.assertIsNone(classify_search_replace_failure(delete_with_newline))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "app.py"
+            target.write_text(
+                "keep\nold line\nend\n", encoding="utf-8", newline=""
+            )
+            executor = DeveloperEditExecutor(WorkspaceEditor(root))
+            result = executor.apply(
+                executor.prepare("app.py"),
+                delete_with_newline,
+                task_id="task-1.step-1",
+            )
+            self.assertEqual(result.status, EditStatus.APPLIED)
+            self.assertEqual(target.read_text(encoding="utf-8"), "keep\nend\n")
 
 
 if __name__ == "__main__":

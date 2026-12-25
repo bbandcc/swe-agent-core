@@ -1,7 +1,9 @@
 """Translate untrusted Developer model output into deterministic workspace edits."""
 
-import os
 from dataclasses import dataclass
+from enum import Enum
+import os
+import re
 
 from agent.editing import (
     EditErrorCode,
@@ -22,6 +24,24 @@ from agent.workspace import canonical_workspace_relative_path
 _SEARCH = "<<<<<<< SEARCH"
 _SEPARATOR = "======="
 _REPLACE = ">>>>>>> REPLACE"
+_INVALID_BLOCK_MESSAGE = (
+    "Expected exactly one complete SEARCH/REPLACE block and no prose."
+)
+_FENCE_LINE_RE = re.compile(r"(?m)^[ \t]*(?:```|~~~)")
+
+
+class SearchReplaceParseErrorCode(str, Enum):
+    """Secret-free deterministic subcodes for rejected SEARCH/REPLACE output."""
+
+    PSEUDO_TOOL_CALL = "pseudo_tool_call"
+    EMPTY_RESPONSE = "empty_response"
+    MARKDOWN_FENCE = "markdown_fence"
+    MULTIPLE_BLOCKS = "multiple_blocks"
+    MISSING_MARKERS = "missing_markers"
+    EXTRA_PROSE = "extra_prose"
+    MULTIPLE_SEPARATORS = "multiple_separators"
+    EMPTY_OLD_TEXT = "empty_old_text"
+    MALFORMED_BLOCK = "malformed_block"
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,17 +117,17 @@ class DeveloperEditExecutor:
                 new_text=model_output,
             )
         else:
-            block = _parse_search_replace_block(model_output)
+            block, parse_error = _parse_search_replace_block_with_error(
+                model_output
+            )
             if block is None:
+                assert parse_error is not None
                 return TransactionResult(
                     edit_result=EditResult(
                         status=EditStatus.REJECTED,
                         path=transaction.path,
                         error_code=EditErrorCode.INVALID_MODEL_RESPONSE,
-                        message=(
-                            "Expected exactly one complete SEARCH/REPLACE block "
-                            "and no prose."
-                        ),
+                        message=_invalid_model_response_message(parse_error),
                         before_hash=transaction.base_hash,
                         task_ids=(*transaction.task_ids, task_id),
                     )
@@ -153,13 +173,16 @@ class DeveloperEditExecutor:
                 )
             )
 
-        block = _parse_search_replace_block(model_output)
+        block, parse_error = _parse_search_replace_block_with_error(
+            model_output
+        )
         if block is None:
+            assert parse_error is not None
             return EditResult(
                 status=EditStatus.REJECTED,
                 path=snapshot.path,
                 error_code=EditErrorCode.INVALID_MODEL_RESPONSE,
-                message="Expected exactly one complete SEARCH/REPLACE block and no prose.",
+                message=_invalid_model_response_message(parse_error),
                 before_hash=snapshot.content_hash,
                 task_ids=(task_id,),
             )
@@ -190,18 +213,95 @@ def canonical_plan_path(plan_path: str) -> str | None:
     return os.path.normcase(relative_path.replace("/", os.sep))
 
 
+def _invalid_model_response_message(
+    subcode: SearchReplaceParseErrorCode,
+) -> str:
+    return f"{_INVALID_BLOCK_MESSAGE} [parse_subcode={subcode.value}]"
+
+
+def classify_search_replace_failure(
+    model_output: str,
+) -> SearchReplaceParseErrorCode | None:
+    """Return a secret-free parse failure subcode, or None when output is valid."""
+    block, subcode = _parse_search_replace_block_with_error(model_output)
+    if block is not None:
+        return None
+    return subcode
+
+
 def _parse_search_replace_block(model_output: str) -> _SearchReplaceBlock | None:
+    if not isinstance(model_output, str):
+        return None
     normalized = model_output.replace("\r\n", "\n").replace("\r", "\n").strip()
-    prefix = f"{_SEARCH}\n"
-    separator = f"\n{_SEPARATOR}\n"
-    suffix = f"\n{_REPLACE}"
-    if not normalized.startswith(prefix) or not normalized.endswith(suffix):
+    if not normalized:
+        return None
+    lines = normalized.split("\n")
+    if lines[0] != _SEARCH or lines[-1] != _REPLACE:
         return None
 
-    body = normalized[len(prefix) : -len(suffix)]
-    if body.count(separator) != 1:
+    search_count = sum(1 for line in lines if line == _SEARCH)
+    sep_count = sum(1 for line in lines if line == _SEPARATOR)
+    replace_count = sum(1 for line in lines if line == _REPLACE)
+    if search_count != 1 or sep_count != 1 or replace_count != 1:
         return None
-    old_text, new_text = body.split(separator, 1)
+
+    sep_idx = lines.index(_SEPARATOR)
+    old_text = "\n".join(lines[1:sep_idx])
     if not old_text:
         return None
+    new_text = "\n".join(lines[sep_idx + 1 : -1])
     return _SearchReplaceBlock(old_text=old_text, new_text=new_text)
+
+
+def _parse_search_replace_block_with_error(
+    model_output: str,
+) -> tuple[_SearchReplaceBlock | None, SearchReplaceParseErrorCode | None]:
+    block = _parse_search_replace_block(model_output)
+    if block is not None:
+        return block, None
+    return None, _classify_invalid_search_replace_output(model_output)
+
+
+def _classify_invalid_search_replace_output(
+    model_output: str,
+) -> SearchReplaceParseErrorCode:
+    if not isinstance(model_output, str):
+        return SearchReplaceParseErrorCode.MALFORMED_BLOCK
+    normalized = model_output.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not normalized:
+        return SearchReplaceParseErrorCode.EMPTY_RESPONSE
+    if "[UNTRUSTED TOOL CALL]" in normalized.upper():
+        return SearchReplaceParseErrorCode.PSEUDO_TOOL_CALL
+
+    lines = normalized.split("\n")
+    has_outer_block = (
+        len(lines) >= 2 and lines[0] == _SEARCH and lines[-1] == _REPLACE
+    )
+    if normalized.startswith(("```", "~~~")) or (
+        not has_outer_block and _FENCE_LINE_RE.search(normalized) is not None
+    ):
+        return SearchReplaceParseErrorCode.MARKDOWN_FENCE
+
+    search_count = sum(1 for line in lines if line == _SEARCH)
+    sep_count = sum(1 for line in lines if line == _SEPARATOR)
+    replace_count = sum(1 for line in lines if line == _REPLACE)
+
+    if search_count > 1 or replace_count > 1:
+        return SearchReplaceParseErrorCode.MULTIPLE_BLOCKS
+    if search_count == 0 or sep_count == 0 or replace_count == 0:
+        return SearchReplaceParseErrorCode.MISSING_MARKERS
+
+    search_idx = lines.index(_SEARCH)
+    replace_idx = lines.index(_REPLACE)
+    if search_idx > replace_idx:
+        return SearchReplaceParseErrorCode.MALFORMED_BLOCK
+    if lines[0] != _SEARCH or lines[-1] != _REPLACE:
+        return SearchReplaceParseErrorCode.EXTRA_PROSE
+    if sep_count > 1:
+        return SearchReplaceParseErrorCode.MULTIPLE_SEPARATORS
+
+    sep_idx = lines.index(_SEPARATOR)
+    old_lines = lines[1:sep_idx]
+    if not old_lines or "\n".join(old_lines) == "":
+        return SearchReplaceParseErrorCode.EMPTY_OLD_TEXT
+    return SearchReplaceParseErrorCode.MALFORMED_BLOCK

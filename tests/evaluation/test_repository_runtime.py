@@ -10,6 +10,153 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 
 class RepositoryRuntimeTests(unittest.TestCase):
+    def test_default_r8_config_preserves_c0_v7_digest(self):
+        from agent.config import ModelSettings
+        from agent.runtime import RunConfig, semantic_config_digest
+        from agent.runtime.semantics import SEMANTIC_CONFIG_SCHEMA_VERSION
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory, "src")
+            workspace.mkdir()
+            model = ModelSettings("deepseek", "deepseek-v4-flash", "https://api.deepseek.com", None)
+            config = RunConfig(workspace, Path(directory, "runtime"), model, 2048, (),
+                               timeout_seconds=1100, max_steps=100)
+            self.assertEqual(SEMANTIC_CONFIG_SCHEMA_VERSION, 7)
+            self.assertEqual(semantic_config_digest(config),
+                "948b5b801dfecc29209c2e2be63e833676dd701b2cf306f92f51e41548dcb4b5")
+
+    def test_architect_prompts_require_evidence_and_concrete_edits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime, sent, _ = self.sdk_runtime(directory, reply='{"tasks":[]}', json_plan=True)
+            values = dict(implementation_research_scratchpad=[], codebase_structure="src")
+            runtime.architect.plan_next_step(values)
+            runtime.architect.conduct_research(values)
+            runtime.architect.extract_implementation_plan(dict(
+                research_findings=[], codebase_structure="src", output_format="schema"))
+            self.assertEqual(len(sent), 3)
+            for request in sent:
+                prompt = "\n".join(m["content"] for m in request["messages"])
+                self.assertIn("workspace-relative", prompt)
+                self.assertNotIn("start with: ./workspace_repo/", prompt)
+            self.assertNotIn("./workspace_repo/src/main.py", prompt)
+            for phrase in ("repository tool evidence", "locate, inspect, check, or read",
+                           "additional_context", "line number or byte offset"):
+                self.assertIn(phrase, prompt)
+
+    def assert_file_view(self, source, start, research, *, task="Update code", context="", study=False):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime, sent, _ = self.sdk_runtime(directory,
+                reply="<<<<<<< SEARCH\nvalue=1\n=======\nvalue=2\n>>>>>>> REPLACE")
+            values = dict(file_content=source, additional_context=context)
+            if study:
+                result = runtime.developer.research_atomic_task(dict(values, development_task=task,
+                    target_file="a.py", atomic_implementation_research=research, codebase_structure="tree"))
+            else:
+                result = runtime.developer.propose_existing_file_edit(dict(values, task=task,
+                    file_path="a.py", research=research, verification_feedback={}))
+            self.assertIsNone(result.error_code, result)
+            prompt = "\n".join(m["content"] for m in sent[0]["messages"])
+            raw = source.encode()
+            if len(raw) <= 2048:
+                self.assertIn(source, prompt)
+                self.assertNotIn("FILE EXCERPT", prompt)
+                return
+            excerpt = raw[start:start + 2048].decode(errors="ignore")
+            header = (f"[UNTRUSTED FILE EXCERPT; INCOMPLETE] total_utf8_bytes={len(raw)} "
+                      f"sha256={hashlib.sha256(raw).hexdigest()} range={start}:{start + len(excerpt.encode())}")
+            self.assertIn(header + "\n" + excerpt + "\n[INCOMPLETE VIEW:", prompt)
+
+    @staticmethod
+    def exchange(name, payload, key="call"):
+        return [AIMessage(content="", tool_calls=[dict(name=name, args={}, id=key)]),
+                ToolMessage(content=json.dumps(payload), name=name, tool_call_id=key)]
+
+    def test_edit_view_uses_latest_successful_target_page_before_history_clipping(self):
+        from agent.common.tool_message_renderer import render_tool_messages
+        from agent.evaluation.repository_context import repository_raw_file
+        from agent.workspace import workspace_root_scope
+
+        source = "x" * 8048 + "value=1\n" + "界" * 1000
+        with tempfile.TemporaryDirectory() as directory, workspace_root_scope(directory):
+            Path(directory, "a.py").write_bytes(source.encode())
+            page = repository_raw_file.invoke({"file_path": "a.py", "start_byte": 8048})
+            self.assertTrue(page["ok"], page)
+        read = "get_raw_file_content"
+        messages = self.exchange(read, dict(ok=True, path="a.py", range=dict(start_byte=0)), "first")
+        messages += self.exchange(read, page, "latest")
+        messages += self.exchange(read, dict(ok=False, path="a.py", range=dict(start_byte=1)), "failed")
+        messages += self.exchange(read, dict(ok=True, path="b.py", range=dict(start_byte=2)), "other")
+        messages += self.exchange("search_keyword_in_directory",
+            dict(ok=True, results=[dict(path="a.py", match_line=1)]), "search")
+        self.assert_file_view(source, 8048, render_tool_messages(messages), context="line 1")
+
+    def test_search_view_centers_same_file_line_or_byte_on_utf8_boundaries(self):
+        from agent.evaluation.repository_context import repository_search
+        from agent.workspace import workspace_root_scope
+        source = "界" * 2000 + "\r\nvalue=1\n" + "界" * 1000
+        with tempfile.TemporaryDirectory() as directory, workspace_root_scope(directory):
+            Path(directory, "a.py").write_bytes(source.encode())
+            search = repository_search.invoke({"directory": ".", "search_term": "value"})
+            self.assertTrue(search["ok"], search)
+        search["results"].insert(0, dict(path="b.py", match_line=1))
+        for hit in (search, dict(ok=True, results=[dict(path="./a.py", range=dict(start_byte=6002))])):
+            messages = self.exchange("search_keyword_in_directory", hit)
+            # 6002 - 1024 lands inside 界. Both edges must snap to character boundaries.
+            self.assert_file_view(source, 4977, messages, context="line 1", study=True)
+
+    def test_edit_view_uses_explicit_line_or_exact_symbol_then_falls_back(self):
+        source = "def parse_more(): pass\n" + "# filler\n" * 500
+        offset = len(source.encode())
+        source += "def parse(): return 1\n" + "# end\n" * 500
+        for task, context in (("Change behavior", "a.py line 502"),
+                              ("Change behavior", f"a.py byte offset {offset}"),
+                              ("Change `parse`", ""), ("Update parse()", "")):
+            self.assert_file_view(source, offset - 1024, [], task=task, context=context)
+        invalid = self.exchange("get_raw_file_content",
+            dict(ok=True, path="a.py", range=dict(start_byte=999999)))
+        self.assert_file_view(source, 0, invalid, task="Change `pars`", context="line 999999")
+        self.assert_file_view("def parse(): return 1\n", 0, [], context="line 1")
+
+    def test_json_plan_keeps_pylint_size_task_scope_and_evidence(self):
+        from agent.common.entities import ImplementationPlan
+        from agent.evaluation.repository_candidate import CandidatePolicy
+        from agent.evaluation.repository_plan import validate_repository_plan
+        from langchain_core.output_parsers import JsonOutputParser
+
+        policy = CandidatePolicy(editable_prefixes=("src",))
+        reply = json.dumps({"status": "ready", "no_change_reason": "", "tasks": [{
+            "file_path": "src/main.py", "logical_task": "Handle empty values",
+            "atomic_tasks": [{"atomic_task": "Return zero in parse for empty input",
+                              "additional_context": "src/main.py parse line 73"}]}]})
+        schema = JsonOutputParser(pydantic_object=ImplementationPlan).get_format_instructions()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "src").mkdir()
+            (root / "src/main.py").write_bytes(b"def parse(): pass\n")
+            runtime, sent, _ = self.sdk_runtime(root, reply=reply, policy=policy, json_plan=True)
+            for size in (4341, 4500):
+                task = "\n" * 230 + "x" * (size - 462)
+                self.assertEqual(len(json.dumps(task).encode()), size)
+                evidence = "src/main.py parse line 73 " + "x" * 1050
+                result = runtime.architect.extract_implementation_plan({
+                    "research_findings": [HumanMessage(content=task),
+                        AIMessage(content="", tool_calls=[dict(name="get_raw_file_content",
+                            args={"file_path": "src/main.py"}, id="read")]),
+                        ToolMessage(content=evidence, tool_call_id="read")],
+                    "codebase_structure": "src/main.py\n" * 200, "output_format": schema})
+                self.assertIsNone(result.error_code, result)
+                self.assertEqual(result.value, ImplementationPlan.model_validate_json(reply))
+                self.assertTrue(validate_repository_plan(result.value, root, policy).allowed)
+                prompt = "\n".join(m["content"] for m in sent[-1]["messages"])
+                for item in (task, evidence, "[TRUSTED REPOSITORY SCOPE]", "TREE EXCERPT",
+                             '"no_change_reason"', '"additional_context"', "1-32"):
+                    self.assertIn(item, prompt)
+                self.assertNotIn(schema, prompt)
+                contract = sent[-1]["messages"][-1]["content"].split("following format:")[-1].strip()
+                self.assertLessEqual(len(contract.encode()), 450)
+                for key in ("status", "file_path", "logical_task", "atomic_tasks", "atomic_task"):
+                    self.assertIn(f'"{key}"', contract)
+                self.assertLessEqual(len(json.dumps(sent[-1], separators=(",", ":")).encode()), 16384)
+
     def test_plan_extraction_keeps_the_same_long_original_task(self):
         from agent.common.entities import ImplementationPlan
         from langchain_core.output_parsers import JsonOutputParser
@@ -82,11 +229,15 @@ class RepositoryRuntimeTests(unittest.TestCase):
             self.assertIn(values['additional_context'], content)
             self.assertIn('LATEST-CONFIRMED-FILE', content)
             self.assertIn('[CONTEXT OMITTED]', content)
-            self.assertEqual(content.count('[UNTRUSTED TOOL CALL]'),content.count('[UNTRUSTED EVIDENCE]'))
+            # The prompt may quote marker names. Only rendered message pairs are evidence.
+            pairs = [m['content'].splitlines()[0] for m in body['messages']
+                     if m['content'].startswith(('[UNTRUSTED TOOL CALL]\n', '[UNTRUSTED EVIDENCE]\n'))]
+            self.assertTrue(pairs)
+            self.assertEqual(pairs, ['[UNTRUSTED TOOL CALL]', '[UNTRUSTED EVIDENCE]'] * (len(pairs) // 2))
             self.assertEqual([m.model_dump() for m in messages], original)
             self.assertEqual(cap.summary()['requests'],1)
 
-    def sdk_runtime(self, root, reply="local research", usage=None, policy=None):
+    def sdk_runtime(self, root, reply="local research", usage=None, policy=None, *, json_plan=False):
         from langchain_deepseek import ChatDeepSeek
         from pydantic import SecretStr
         from agent.config import ModelSettings
@@ -115,7 +266,8 @@ class RepositoryRuntimeTests(unittest.TestCase):
             return ChatDeepSeek(model=settings.model, api_key=settings.api_key, base_url=settings.base_url,
                 max_tokens=max_output_tokens, timeout=request_timeout_seconds, max_retries=0,
                 extra_body={"thinking": {"type": "disabled"}}, http_client=client)
-        runtime = build_repository_runtimes(settings, Path(root), model_factory=factory, policy=policy or CandidatePolicy())
+        runtime = build_repository_runtimes(settings, Path(root), model_factory=factory,
+            policy=policy or CandidatePolicy(), json_plan=json_plan)
         return runtime, sent, cap
 
     def test_typed_multifile_multistep_plan_uses_independent_workspace_scope(self):

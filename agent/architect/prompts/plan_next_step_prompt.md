@@ -41,7 +41,7 @@ Hypothesis: [Specific research/investigation needed for the next step]
 Remember:
 - Maintain focus on the immediate task while considering its place in the broader project
 - Consider the historical context provided to avoid repeating completed work
-- All file paths in your reasoning should start with: ./workspace_repo/
+- Use workspace-relative paths such as `src/main.py`. Prioritize verifying which module defines the behavior before proposing edits.
 
 # Human
 ## Codebase structure:

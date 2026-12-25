@@ -34,6 +34,7 @@ from agent.runtime.config import (
 from agent.runtime.secrets import KnownSecretFilter
 
 RunnableInput = dict[str, Any]
+DEFAULT_MAX_RESEARCH_TURNS = 6
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +46,7 @@ class DeveloperRuntime:
     propose_new_file: Callable[[RunnableInput], str]
     local_retry_limit: int = 0
     last_n_observations: int | None = None
+    max_research_turns: int | None = DEFAULT_MAX_RESEARCH_TURNS
 
 
 @lru_cache(maxsize=1)

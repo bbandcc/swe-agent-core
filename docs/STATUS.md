@@ -1,6 +1,11 @@
 # 支持范围与验证状态
 
-## 当前有效状态（2026-12-24，R8 阶段 A 离线修复收口）
+## 当前有效状态（2026-12-25，双平台 CI `51634980804` 与 R8 阶段 A `C0` 复测归档，基线 `a74a82e`）
+
+- **双平台托管 CI 已验证（`a74a82e`／公开快照 `ddddc75`）**：离线修复收口提交 `a74a82edf5e0653771191bc6cdac8c7d13aaa130` 对应的脱敏公开快照 [`ddddc75`](https://github.com/bbandcc/swe-agent-core/commit/ddddc759dec75db7496510c7618cf53c147e7fe2)（父提交 `e263146`，418 文件）已通过 GitHub Actions `ubuntu-latest` + `windows-latest` 双平台托管 CI [`51634980804`](https://github.com/bbandcc/swe-agent-core/actions/runs/51634980804)（双端 `success`，经 `orca_github_app_webhook_verified` 核验，回执归档于 `research/continuation_20261225/ci-51634980804/PUBLIC_PUSH_RECEIPT.json`）。
+- **R8 阶段 A `C0` 固定 4 题复测实证（独立归档，不混分母）**：按 2026-12-25 官方峰值价 `0.04 / 2 / 8` CNY/1M tokens（实查余额 `¥3.23`，`--budget-cny 0.60`）在 `a74a82e` 上复测默认 `C0` 4 题面板，整档 `COMPLETED`（`56` 请求、`usage_coverage=1.0`、输入 `143,027` / 输出 `10,322` tokens、峰值保守费用 **`¥0.368630`**、`held_microcny=0`、`0/4 resolved`、`4/4 CLEANED/owner_sealed`）；阶段 A 累计保守费用 **`¥1.747150`**（严守 `<= ¥2.00` 总授权硬上限，余 `¥0.252850`，非供应商扣款账单）。相比 2026-12-23 旧 `C0`（`ae5aca8`），`model_output_invalid` 从 `2/4` 降至 **`0/4`**、单题预算预留早停从 `1/4` 降至 **`0/4`**，进入 Developer 编辑阶段并完成基线+后置验证的题目从 `1/4` 增至 **`3/4`**；轨迹与 SQLite writes 诊断确认这 3 题并非到达 `WorkspaceEditor.stage` 后匹配失败，而是全在 `agent/developer/editing.py:99-121` 先于 `WorkspaceEditor.stage` 被块解析前置拒收（`rejected / invalid_model_response`，未构造 `EditProposal`，零 P2P 回归；由 Developer 研究末条纯文本 `[UNTRUSTED TOOL CALL]`/`tool_calls=[]` 空耗 `¥0.254164`、`workflow_support.py:91` 转入编辑、`create_diff_prompt.md` 残留 `First conduct the research`、编辑仅见文件前 `2048B` 且丢弃 80%+ 历史，以及 Architect 单轮研究在 `sklearn-13142`/`astropy-14995` 锁错文件共同导致），另 `pylint-7228` 在第 4 次调用 `extract_implementation_plan` 时触发 `repository_runtime.py` `8192B` 联合投影 `ORIGINAL_TASK_LIMIT` 本地零费拒绝（`not_dispatched`）。工程决策**暂缓动用余款 `¥0.252850` 盲跑 `C3`**，优先离线修复上述 5 项结构性缺陷；按协议**保持 R7a–R7d 默认关闭**，原 4 元 20 题账本（SHA-256 `5d409781...`，4 已用 / 16 未用）零变动，暂不开启阶段 B 16 槽派发；详见本地归档 `research/continuation_20261225/R8_STAGE_A_C0_RETEST_REPORT.md`。
+
+## 历史快照（2026-12-24，R8 阶段 A 离线修复收口）
 
 - `8af5144` 将计划格式纠错限制为一次，并按请求上界动态预留费用。本轮补齐 UNKNOWN 支出锁定、纠错遇预算或 deadline、严格 JSON 拒绝、原生审计失败四类离线回归。
 - 新版准确源码尚未推送公开快照，待跑 Windows/Linux 双平台 CI。`51321975911` 仅验证 2026-12-23 的 `ae5aca8` 对应公开快照。阶段 A 冻结实证仍以当日归档为准，后续复测及阶段 B 派发待定。

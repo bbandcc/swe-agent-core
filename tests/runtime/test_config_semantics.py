@@ -40,12 +40,17 @@ class SemanticConfigDigestTests(RunConfigTestCase):
 
     def test_graph_runtimes_inherit_config_and_reject_unhashed_overrides(self):
         from agent.architect.runtime import default_architect_runtime
-        from agent.developer.runtime import default_developer_runtime
+        from agent.developer.runtime import (
+            DEFAULT_MAX_RESEARCH_TURNS,
+            default_developer_runtime,
+        )
         from agent.runtime.graph_policy import bind_graph_runtimes
 
         with tempfile.TemporaryDirectory() as directory:
             base = self.make_config(Path(directory))
             a, d = default_architect_runtime(), default_developer_runtime()
+            self.assertEqual(DEFAULT_MAX_RESEARCH_TURNS, 6)
+            self.assertEqual(d.max_research_turns, DEFAULT_MAX_RESEARCH_TURNS)
             self.assertEqual(bind_graph_runtimes(base, a, d), (a, d))
             native, _ = bind_graph_runtimes(base, a, d, default_rounds=1)
             self.assertEqual(native.research_round_limit, 1)
@@ -53,16 +58,27 @@ class SemanticConfigDigestTests(RunConfigTestCase):
                              research_round_limit=3)
             architect, developer = bind_graph_runtimes(config, a, d, default_rounds=1)
             self.assertEqual(architect, replace(a, last_n_observations=0, research_round_limit=3))
-            self.assertEqual(developer, replace(d, last_n_observations=0, local_retry_limit=1))
+            self.assertEqual(developer, replace(d, local_retry_limit=1, last_n_observations=0))
             for left, right in (
                 (replace(a, last_n_observations=1), d),
                 (a, replace(d, last_n_observations=1)),
                 (replace(a, research_round_limit=2), d),
                 (a, replace(d, local_retry_limit=2)),
                 (a, replace(d, local_retry_limit=True)),
+                (a, replace(d, max_research_turns=None)),
+                (a, replace(d, max_research_turns=0)),
+                (a, replace(d, max_research_turns=4)),
+                (a, replace(d, max_research_turns=DEFAULT_MAX_RESEARCH_TURNS - 1)),
+                (a, replace(d, max_research_turns=DEFAULT_MAX_RESEARCH_TURNS + 1)),
+                (a, replace(d, max_research_turns=True)),
+                (a, replace(d, max_research_turns=float(DEFAULT_MAX_RESEARCH_TURNS))),
             ):
-                with self.assertRaises(ValueError):
+                with self.subTest(left=left, right=right), self.assertRaises(ValueError):
                     bind_graph_runtimes(config, left, right)
+            self.assertEqual(
+                semantic_config_digest(base),
+                "a46a98fdac455c473936eeef26b1b5bf44b5873a37256042833f26f071f4c2ba",
+            )
 
     def test_digest_schema_version_is_bumped_for_workspace_policy_semantics(self) -> None:
         self.assertEqual(SEMANTIC_CONFIG_SCHEMA_VERSION, 7)

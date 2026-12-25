@@ -24,10 +24,13 @@ from agent.developer.workflow_support import (
     route_after_commit,
     route_after_staging,
     route_after_task_advance,
+    sanitize_research_messages,
+    select_local_edit_excerpt,
     should_continue_after_preparation,
     should_continue_implementation_research,
     should_start,
     start_implementing,
+    strip_ai_tool_call_metadata,
 )
 from agent.editing import (
     CommittedEdit,
@@ -80,9 +83,27 @@ def create_developer_workflow(
     runtime = runtime or default_developer_runtime()
     if type(runtime.local_retry_limit) is not int or not 0 <= runtime.local_retry_limit <= 2:
         raise ValueError("Local retry limit must be 0, 1 or 2")
+    if runtime.max_research_turns is not None and (
+        type(runtime.max_research_turns) is not int or runtime.max_research_turns < 1
+    ):
+        raise ValueError("Developer max_research_turns must be a positive integer or None")
 
-    def render_observations(messages):
-        return render_tool_messages(messages, last_n_observations=runtime.last_n_observations)
+    def render_observations(messages, *, for_editing: bool = False):
+        sanitized = sanitize_research_messages(
+            messages,
+            drop_unexecuted_tool_calls=for_editing,
+        )
+        rendered = render_tool_messages(
+            sanitized, last_n_observations=runtime.last_n_observations
+        )
+        if not for_editing:
+            return rendered
+        return strip_ai_tool_call_metadata(rendered)
+
+    def route_after_research(state: SoftwareDeveloperState) -> str:
+        return should_continue_implementation_research(
+            state, max_research_turns=runtime.max_research_turns
+        )
 
     tools = list(
         search_tools + codemap_tools if research_tools is None else research_tools
@@ -255,7 +276,8 @@ def create_developer_workflow(
             "task": current_atomic_task.atomic_task,
             "additional_context": current_atomic_task.additional_context,
             "research": render_observations(
-                state.atomic_implementation_research
+                state.atomic_implementation_research,
+                for_editing=True,
             ),
             "file_path": transaction.path,
             "file_content": transaction.working_content,
@@ -272,7 +294,11 @@ def create_developer_workflow(
                 "local_edit": {
                     "code": state.local_error,
                     "attempt": state.local_retries,
-                    "excerpt": transaction.working_content[:1200],
+                    "excerpt": select_local_edit_excerpt(
+                        transaction.working_content,
+                        transaction.path,
+                        state.atomic_implementation_research,
+                    ),
                 },
             }
         if transaction.existed or transaction.task_ids:
@@ -876,12 +902,13 @@ def create_developer_workflow(
             lambda state: (
                 "end"
                 if state.runtime_error_code is not None
-                else should_continue_implementation_research(state)
+                else route_after_research(state)
             ),
             {
                 "should_continue_research": "reserve_research_tools",
                 "implement_plan": "reserve_stage_diff_for_task",
                 "end": END,
+                END: END,
             },
         )
         workflow.add_conditional_edges(
@@ -973,10 +1000,11 @@ def create_developer_workflow(
     )
     workflow.add_conditional_edges(
         "get_clear_implementation_plan_for_atomic_task",
-        should_continue_implementation_research,
+        route_after_research,
         {
             "should_continue_research": "research_tool_node",
             "implement_plan": "stage_diff_for_task",
+            END: END,
         },
     )
     workflow.add_edge(

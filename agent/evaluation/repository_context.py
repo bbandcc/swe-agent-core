@@ -2,17 +2,21 @@
 from collections.abc import Sequence
 import hashlib
 import json
+import re
 from typing import Annotated, Any
 
 from langchain_core.messages import AnyMessage, HumanMessage
 from langchain_core.tools import tool
 from langgraph.prebuilt import InjectedState
 
-from agent.common.tool_message_renderer import render_tool_messages
+from agent.common.tool_message_renderer import (
+    INCOMPLETE_TOOL_EXCHANGE_MARKER, UNTRUSTED_EVIDENCE_MARKER, render_tool_messages,
+)
 from agent.tools.codemap import get_raw_file_content
 from agent.tools.read_contract import clip_utf8, tool_failure
 from agent.tools.search import search_keyword_in_directory
 from agent.tools.write import get_files_structure
+from agent.workspace import canonical_workspace_relative_path
 
 OBSERVATION_BYTES = 2048
 
@@ -119,6 +123,103 @@ def load_structure() -> str:
 
 class ContextBudgetError(ValueError):
     """The original task cannot fit without silently truncating user input."""
+
+
+def _observations(messages):
+    """Read paired results in reverse order, including already rendered graph inputs."""
+    rendered = render_tool_messages(messages)
+    for index in range(len(rendered) - 1, 0, -1):
+        call, result = rendered[index - 1:index + 1]
+        if (call.type != "ai" or result.type != "human"
+                or not isinstance(call.content, str) or not isinstance(result.content, str)
+                or not call.content.startswith("[UNTRUSTED TOOL CALL]\n")
+                or not result.content.startswith(UNTRUSTED_EVIDENCE_MARKER + "\n")):
+            continue
+        header, _, body = result.content.partition("\ncontent: ")
+        if INCOMPLETE_TOOL_EXCHANGE_MARKER in header or not body.startswith("{"):
+            continue
+        name = call.content.partition("\ntool_name: ")[2].partition("\n")[0]
+        try:
+            payload = json.loads(body)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(payload, dict) and payload.get("ok") is True:
+            yield name, payload
+
+
+def _line_offset(source: bytes, line: int) -> int | None:
+    # Match search.py's one-based splitlines(), retaining CRLF in the byte count.
+    lines = source.decode().splitlines(keepends=True)
+    if 1 <= line <= len(lines):
+        return len("".join(lines[:line - 1]).encode())
+    return None
+
+
+def _search_offset(result: dict, path: str, source: bytes) -> int | None:
+    hits = result.get("results")
+    if not isinstance(hits, list):
+        return None
+    for hit in hits:
+        if not isinstance(hit, dict) or canonical_workspace_relative_path(hit.get("path")) != path:
+            continue
+        span = hit.get("range", {})
+        if not isinstance(span, dict):
+            continue
+        offset = hit.get("start_byte", span.get("start_byte"))
+        if type(offset) is int and 0 <= offset < len(source):
+            return offset
+        line = hit.get("match_line", span.get("start_line"))
+        if type(line) is int and (offset := _line_offset(source, line)) is not None:
+            return offset
+    return None
+
+
+def _task_offset(values: dict, source: bytes) -> int | None:
+    hints = "\n".join(values[key] for key in ("additional_context", "task", "development_task")
+                      if isinstance(values.get(key), str))
+    location = r"\b(lines?|L|bytes?(?: offset)?)\s*[:=]?\s*(\d{1,10})\b"
+    for match in re.finditer(location, hints, re.I):
+        number = int(match[2])
+        if match[1].lower().startswith("b"):
+            if number < len(source):
+                return number
+        elif (offset := _line_offset(source, number)) is not None:
+            return offset
+
+    # Prefer declarations to incidental mentions. Avoid guessing between overloads.
+    symbols = set(re.findall(r"\b[A-Za-z_]\w*\b", hints))
+    declarations = [m.start() for m in re.finditer(
+        rb"(?m)^[ \t]*(?:async\s+)?(?:def|class)\s+(\w+)\b", source)
+        if m[1].decode() in symbols]
+    if len(declarations) == 1:
+        return declarations[0]
+    for symbol in re.findall(r"`([A-Za-z_]\w*)`", hints):
+        matches = list(re.finditer(rb"\b" + re.escape(symbol.encode()) + rb"\b", source))
+        if len(matches) == 1:
+            return matches[0].start()
+    return None
+
+
+def file_window_start(values: dict, source: bytes, limit: int) -> int:
+    """Select a byte offset only. Evidence never supplies the actual source text."""
+    path = canonical_workspace_relative_path(values.get("file_path") or values.get("target_file"),
+                                             allow_root=False)
+    if not path:
+        return 0
+    anchor = None
+    for key in ("research", "atomic_implementation_research"):
+        for name, result in _observations(values.get(key, ())):
+            if name == "search_keyword_in_directory" and anchor is None:
+                anchor = _search_offset(result, path, source)
+            if (name == "get_raw_file_content"
+                    and canonical_workspace_relative_path(result.get("path")) == path
+                    and isinstance(result.get("range"), dict)):
+                start = result["range"].get("start_byte")
+                if type(start) is int and 0 <= start < len(source):
+                    return start
+    if anchor is None:
+        anchor = _task_offset(values, source)
+    return max(0, anchor - limit // 2) if anchor is not None else 0
 
 
 def project_research_context(messages: Sequence[AnyMessage], *, max_bytes: int = 8192,

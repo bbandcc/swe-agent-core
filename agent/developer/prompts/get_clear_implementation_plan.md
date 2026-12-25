@@ -21,9 +21,11 @@ _type: "chat"
   3. If research is needed, identify specific areas that require investigation
   4. Confirm whether you have sufficient context to proceed with implementation
 
- You should explore the codebase using your tool till you have a clear implementation plan for the task.
+  You should explore the codebase with structured tool calls only when needed, within a strictly bounded number of research turns.
 
-At the point in time that you have all the information that is required to implement the task, you should output a clear implementation plan for the task.
+  Rules for this research step:
+  - Never write plain-text pseudo-tool calls (such as `[UNTRUSTED TOOL CALL]`, `call_id:`, or `tool_name:`) in your response text; invoke real structured tools instead.
+  - Stop researching as soon as you have read the target code block and have enough context to write the exact edit, then immediately output a concise implementation plan with no tool calls so the workflow advances to editing.
 
 ## Codebase structure
 {codebase_structure}

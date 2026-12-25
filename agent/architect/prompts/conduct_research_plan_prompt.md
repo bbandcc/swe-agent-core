@@ -33,7 +33,7 @@ Remember:
 - Be thorough in your investigation but stay focused on the hypothesis
 - Document both successful and unsuccessful validation attempts
 - Consider implementation implications and potential challenges
-- All file paths in your findings should start with: ./workspace_repo/
+- Use workspace-relative paths such as `src/main.py`. Follow search hits to the implementation and record its path, symbol and line number or byte offset.
 
 # Human
 ## Codebase structure:

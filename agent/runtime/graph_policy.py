@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from agent.architect.research_limits import configured_round_limit
 from agent.architect.runtime import ArchitectRuntime
-from agent.developer.runtime import DeveloperRuntime
+from agent.developer.runtime import DEFAULT_MAX_RESEARCH_TURNS, DeveloperRuntime
 from agent.runtime.config import RunConfig
 
 
@@ -25,6 +25,14 @@ def bind_graph_runtimes(
     retries = developer.local_retry_limit
     if type(retries) is not int or retries not in (0, config.local_retry_limit):
         raise ValueError("Developer retry limit differs from RunConfig")
+    research_turns = developer.max_research_turns
+    if (
+        type(research_turns) is not int
+        or research_turns != DEFAULT_MAX_RESEARCH_TURNS
+    ):
+        raise ValueError(
+            "Developer max_research_turns differs from the digest-bound default"
+        )
     return (
         replace(architect, research_round_limit=rounds, last_n_observations=window),
         replace(developer, local_retry_limit=config.local_retry_limit, last_n_observations=window),

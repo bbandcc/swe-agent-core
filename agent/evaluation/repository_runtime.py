@@ -14,12 +14,11 @@ from agent.evaluation.repository_candidate import CandidatePolicy
 from agent.evaluation.repository_scope import MAX_SCOPE_BYTES, inject_repository_scope
 from agent.evaluation.repository_plan import validate_repository_plan
 from agent.evaluation.repository_context import (
-    ContextBudgetError, load_structure, project_research_context, research_tools,
+    ContextBudgetError, file_window_start, load_structure, project_research_context, research_tools,
 )
 from agent.runtime.budget import BudgetErrorCode
 from agent.runtime.calls import capture_model_exception
 from agent.runtime.config import ModelRetryPolicy
-from agent.tools.read_contract import clip_utf8
 from agent.workspace import (
     WorkspaceAccessPolicy, workspace_root_scope,
 )
@@ -28,6 +27,13 @@ MAX_VALUES_BYTES = 8192
 HISTORY_BYTES = 4096
 FILE_VIEW_BYTES = 2048
 TREE_VIEW_BYTES = 1024
+_PLAN_FORMAT = (
+    'One JSON object only, no fences. Escape embedded quotes. '
+    '{"status":"ready","no_change_reason":"","tasks":[{"file_path":"str","logical_task":"str",'
+    '"atomic_tasks":[{"atomic_task":"str","additional_context":"str"}]}]} '
+    'ready: 1-32 unique workspace-relative files within editable prefixes, one task per file, '
+    '1-32 nonempty edits each. For "no_changes" use tasks=[] and a concrete no_change_reason string.'
+)
 _INPUT_REFUSALS = {
     "Original task exceeds the context budget.": "ORIGINAL_TASK_LIMIT",
     "Task and explicit omission metadata exceed the budget.": "TASK_METADATA_LIMIT",
@@ -53,13 +59,20 @@ def repository_plan_allowed(plan, workspace_root: Path, policy: CandidatePolicy,
     return validate_repository_plan(plan, workspace_root, policy, access_policy).allowed
 
 
-def _excerpt(value: str, limit: int, kind: str) -> str:
-    content, clipped = clip_utf8(value, limit)
-    if not clipped:
-        return value
+def _excerpt(value: str, limit: int, kind: str, *, values: dict | None = None) -> str:
     raw = value.encode("utf-8")
+    if len(raw) <= limit:
+        return value
+    start = file_window_start(values, raw, limit) if values and kind == "FILE" else 0
+    # A centered window can land inside a multi-byte code point at either edge.
+    while start and raw[start] & 0xC0 == 0x80:
+        start -= 1
+    end = min(start + limit, len(raw))
+    while end < len(raw) and raw[end] & 0xC0 == 0x80:
+        end -= 1
+    content = raw[start:end].decode("utf-8")
     return (f"[UNTRUSTED {kind} EXCERPT; INCOMPLETE] total_utf8_bytes={len(raw)} "
-            f"sha256={hashlib.sha256(raw).hexdigest()} range=0:{len(content.encode('utf-8'))}\n"
+            f"sha256={hashlib.sha256(raw).hexdigest()} range={start}:{end}\n"
             + content + "\n[INCOMPLETE VIEW: use repository tools to inspect remaining byte ranges; this is not the complete file.]")
 
 
@@ -78,7 +91,7 @@ def _view(values: dict) -> dict:
         if key in projected:
             if not isinstance(projected[key], str):
                 raise ContextBudgetError("Expected text model view.")
-            projected[key] = _excerpt(projected[key], limit, kind)
+            projected[key] = _excerpt(projected[key], limit, kind, values=values)
     def encode(value):
         if isinstance(value, BaseMessage):
             return {"role": value.type, "content": value.content}
@@ -149,11 +162,9 @@ def build_repository_runtimes(settings, workspace_root: Path, *, model_factory,
         def invoke(values):
             try:
                 if validate_plan and json_plan:
-                    values = {**values, "output_format": values["output_format"] + (
-                        "\nReturn exactly one JSON object without fences. Escape embedded quotes. "
-                        "Use 1-32 unique workspace-relative files within the editable prefixes. "
-                        "Group all edits per file into ONE task with 1-32 nonempty atomic_tasks."
-                    )}
+                    # Keep the graph's correction signal without carrying the generated schema.
+                    retry = "\nRegenerate a valid plan." if "\nRegenerate " in values["output_format"] else ""
+                    values = {**values, "output_format": _PLAN_FORMAT + retry}
                 projected = _view(inject_repository_scope(values,policy,access))
             except (ContextBudgetError, TypeError, ValueError, UnicodeError) as error:
                 reason = _INPUT_REFUSALS.get(str(error), "INVALID_MODEL_VIEW")
