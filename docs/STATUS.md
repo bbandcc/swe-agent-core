@@ -1,6 +1,12 @@
 # 支持范围与验证状态
 
-## 当前有效状态（2026-12-25，双平台 CI `51778143262` 与 R8 `34fa73d` `main16` `C0` 16 题主评测实证归档，基线 `34fa73d`）
+## 当前有效状态（2026-12-26，R9 `22882b8` 离线门禁与固定 4 题对照）
+
+- **离线切片与托管 CI**：`22882b8` 完成验证反馈模型视图压缩、末次编辑请求预留、拒收及阶段用量细分、`C5` 一次格式纠错。Wave 9/R9 官方本地 `unittest` / `pytest` 双套件 `1,326/1,326`。公开快照 [`e935cdc`](https://github.com/bbandcc/swe-agent-core/commit/e935cdc1074d722779b1cc2900b4e9d98b8ef1d1) 通过 [CI `51894466279`](https://github.com/bbandcc/swe-agent-core/actions/runs/51894466279)（Ubuntu `160443266119`、Windows `160443266451`）。测试数量来自本地门禁交接，托管回执记录双平台运行结论。
+- **固定面板单变量对照**：`C5`（`format_retry_limit=1`）4 题计划、启动并完成，解出 `0/4`，47 请求，保守 `¥0.301976`。`sklearn-13142` 触发一次修复，反馈模型视图在 `1024 B` 上限内，无 `COMBINED_INPUT_LIMIT` 拒发。`C4`（`bounded_f2p_feedback`）计划 4 题，启动并完成 3 题，解出 `0/3`，48 请求，保守 `¥0.315084`。`astropy-14995` 因档内余额 `¥0.084916` 低于启跑预留 `¥0.114688` 未启动，终态 `STOPPED / budget_exhausted`。七份已启动试次均为 `CLEANED/owner_sealed`。
+- **预算与策略**：总批准 `¥0.80`，保守费用 `¥0.617060`，余 `¥0.182940`。`C0` 仍为默认，`C5`、`C4` 和 R7a–R7d 继续默认关闭。两档各用独立分母，与 `main16` `1/16`、历史 4 槽及阶段 A 各轮分列。私有归档见 `research/continuation_20261226/R9_22882B8_C5_C4_REPORT.md`。
+
+## 历史快照（2026-12-25，双平台 CI `51778143262` 与 R8 `34fa73d` `main16` `C0` 16 题主评测实证归档，基线 `34fa73d`）
 
 - **双平台托管 CI 已验证（`34fa73d`／公开快照 `1523ccb`）**：扩展 16 槽冻结分批主评测入口、跨批止损账本与 `main16` 13 通用执行器（含带 `pandas_root` `/trusted-pandas` 投影校验的 `XARRAY4094`）+ 3 专用具体执行器（`FLASK5063`、`SYMPY14308`、`XARRAY4493`；全 20 题共 13 通用 + 7 专用）的私仓提交 `34fa73ddab4820d0ae1ae49a6ec5e79751945e4b`（Wave 7D 本地门禁 `unittest` / `pytest` 双套件各 `1,316/1,316` 通过）对应的脱敏公开快照 [`1523ccb`](https://github.com/bbandcc/swe-agent-core/commit/1523ccb30c70f68adcfbff5d46633555b276be16)（父提交 `6020a8c`，Wave 7E 公开快照发布记录共 418 文件）已通过 GitHub Actions `ubuntu-latest` + `windows-latest` 双平台托管 CI [`51778143262`](https://github.com/bbandcc/swe-agent-core/actions/runs/51778143262)（双端 `success`，`ubuntu-latest` job `160071055356`、`windows-latest` job `160071055096`，经 `orca_github_app_webhook_verified` 认证，回执归档于 `research/continuation_20261225/ci-51778143262/PUBLIC_PUSH_RECEIPT.json` 及 `ci-receipt-34fa73d-jobs.json`；CI 回执仅记录 CI 结果与提交绑定，不含全量测试明细日志与文件清单）。
 - **R8 `34fa73d` `main16` `C0` 16 题分批主评测实证（独立分母 `1/16`，不混历史槽与阶段 A 小样）**：按 2026-12-25 官方峰值价 `0.04 / 2 / 8` CNY/1M tokens，在专项批准跨批总上限 **`¥2.40`**（每批 `--budget-cny 0.80`、单题上限 `¥0.20` 或 `20` 请求）内，使用 `deepseek-v4-flash`（`thinking="disabled"`、`max_output_tokens=2048`、R7a–R7d 全关的 R8 默认 `C0`，`semantic_config_digest=948b5b80...b4b5`，区别于通用夹具默认摘要 `a46a98fd...c2ba`）在干净 `34fa73d` 上顺序跑完 `B1`–`B4` 全部 16 个槽：
