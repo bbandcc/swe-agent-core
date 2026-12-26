@@ -108,6 +108,17 @@ class RunnerTests(unittest.TestCase):
         json.dumps(report, allow_nan=False)
         return report
 
+    def test_c6_isolated_thinking_policy(self):
+        plans = [self.run_cli("--dry-run", "--arm", f"C{i}") for i in range(6)]
+        report = self.run_cli("--fake-model", "--arm", "C6")
+        self.assertEqual(report["policy"], dict(plans[0]["policy"], thinking_mode="enabled",
+                                                max_output_tokens=4096))
+        self.assertEqual(report["edits"], {"first": 1, "rejected": 1})
+        for plan in plans:
+            self.assertNotIn("thinking_mode", plan["policy"])
+            self.assertNotIn("max_output_tokens", plan["policy"])
+            self.assertNotEqual(report["semantic_config_digest"], plan["semantic_config_digest"])
+
     def test_format_arm_has_separate_identity(self):
         base = self.run_cli("--dry-run")
         retry = self.run_cli("--dry-run", "--arm", "C5")

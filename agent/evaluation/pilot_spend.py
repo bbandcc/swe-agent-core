@@ -19,6 +19,7 @@ MAX_REQUESTS = 8
 INPUT_TOKENS = 49152
 OUTPUT_TOKENS = 2048
 RESERVE_MICROCNY = 2 * INPUT_TOKENS + 8 * OUTPUT_TOKENS
+HARD_LIMIT_MICROCNY = 1_000_000
 MAX_RESPONSE_BYTES = 128 * 1024
 # Reviewed 2026-11-26: official pricing footnote keeps this legacy wire ID
 # callable at the same Flash rates. Preserve the requested ID; never rewrite it.
@@ -67,7 +68,7 @@ def _schema(value: object, depth: int = 0) -> bool:
     return False
 
 
-def _admit(request: httpx.Request) -> tuple[httpx.Request, str, int]:
+def _admit(request: httpx.Request) -> tuple[httpx.Request, str, int, int]:
     url = request.url
     if (request.method != "POST" or url.scheme != "https" or url.host != "api.deepseek.com"
             or url.port not in (None, 443) or url.raw_path != b"/chat/completions" or url.userinfo):
@@ -83,8 +84,9 @@ def _admit(request: httpx.Request) -> tuple[httpx.Request, str, int]:
         if type(body) is not dict or set(body) - allowed:
             raise ValueError("fields")
         if (body.get("model") not in FLASH_WIRE_IDS or body.get("stream") is not False
-                or body.get("thinking") != {"type": "disabled"}
-                or type(body.get("max_tokens")) is not int or body["max_tokens"] != OUTPUT_TOKENS
+                or type(body.get("max_tokens")) is not int
+                or (body["max_tokens"], body.get("thinking")) not in (
+                    (OUTPUT_TOKENS, {"type": "disabled"}), (4096, {"type": "enabled"}))
                 or type(body.get("n", 1)) is not int or body.get("n", 1) != 1):
             raise ValueError("policy")
         if ("temperature" in body and (type(body["temperature"]) not in (int, float)
@@ -95,9 +97,12 @@ def _admit(request: httpx.Request) -> tuple[httpx.Request, str, int]:
         messages = body.get("messages")
         if type(messages) is not list or not 1 <= len(messages) <= 32:
             raise ValueError("messages")
+        roles = ("system", "user", "assistant")
+        if body["thinking"]["type"] == "enabled":
+            roles = ("system", "user")
         for message in messages:
             if (type(message) is not dict or set(message) != {"role", "content"}
-                    or message["role"] not in ("system", "user", "assistant")
+                    or message["role"] not in roles
                     or type(message["content"]) is not str):
                 raise ValueError("message")
         tools = body.get("tools", [])
@@ -143,26 +148,44 @@ def _admit(request: httpx.Request) -> tuple[httpx.Request, str, int]:
     headers = [(key, value) for key, value in request.headers.raw if key.lower() != b"content-length"]
     normalized = httpx.Request(request.method, request.url, content=canonical,
                                headers=headers, extensions=request.extensions)
-    return normalized, hashlib.sha256(canonical).hexdigest(), input_bound
+    return normalized, hashlib.sha256(canonical).hexdigest(), input_bound, body["max_tokens"]
 
 
 def request_input_bound(request: httpx.Request) -> int:
     """Price the same final envelope that the dispatch guard independently checks."""
-    return _admit(request)[2]
+    return request_bounds(request)[0]
 
 
-def reservation_microcny(input_bound: int) -> int:
+def request_bounds(request: httpx.Request) -> tuple[int, int]:
+    return _admit(request)[2:]
+
+
+def reasoning_tokens(usage: dict) -> int:
+    """Reasoning is a subset of completion, never an extra charge."""
+    details = usage.get("completion_tokens_details")
+    if details is not None and type(details) is not dict:
+        raise ValueError("usage details")
+    values = [source["reasoning_tokens"] for source in (usage, details or {}) if "reasoning_tokens" in source]
+    if any(type(n) is not int or not 0 <= n <= usage["completion_tokens"] or n != values[0] for n in values):
+        raise ValueError("reasoning usage")
+    return values[0] if values else 0
+
+
+def reservation_microcny(input_bound: int, output_bound: int = OUTPUT_TOKENS) -> int:
+    if type(output_bound) is not int or output_bound not in (OUTPUT_TOKENS, 4096):
+        raise ValueError("Invalid output bound")
     if type(input_bound) is not int or not 1 <= input_bound <= INPUT_TOKENS:
         raise ValueError("Invalid input bound")
-    return 2 * input_bound + 8 * OUTPUT_TOKENS
+    return 2 * input_bound + 8 * output_bound
 
 
 class CappedDeepSeekTransport(httpx.BaseTransport):
     """Gate every final HTTP dispatch; each instance owns a new trial ledger."""
 
     def __init__(self, inner_transport: httpx.BaseTransport, ledger_path: str | Path, *,
-                 input_bound: int = INPUT_TOKENS):
-        self._reserve = reservation_microcny(input_bound)
+                 input_bound: int = INPUT_TOKENS, output_bound: int = OUTPUT_TOKENS):
+        self._reserve = reservation_microcny(input_bound, output_bound)
+        self._output_bound = output_bound
         self._input_bound = input_bound
         self._inner = inner_transport
         self._lock = threading.Lock()
@@ -173,7 +196,7 @@ class CappedDeepSeekTransport(httpx.BaseTransport):
             path.parent.mkdir(parents=True, exist_ok=True)
             self._writer = path.open("x", encoding="utf-8")
             self._record("POLICY", max_requests=MAX_REQUESTS, reserve_microcny=self._reserve,
-                         max_input_tokens=self._input_bound, max_output_tokens=OUTPUT_TOKENS)
+                         max_input_tokens=self._input_bound, max_output_tokens=self._output_bound)
         except OSError:
             if hasattr(self, "_writer"):
                 self._writer.close()
@@ -190,7 +213,7 @@ class CappedDeepSeekTransport(httpx.BaseTransport):
                 "reserved_microcny": self._requests * self._reserve,
                 "settled_microcny": self._settled, "unknown": self._unknown,
                 "blocked": self._blocked, "max_requests": MAX_REQUESTS,
-                "hard_limit_microcny": 1000000}
+                "hard_limit_microcny": HARD_LIMIT_MICROCNY}
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         if not self._lock.acquire(blocking=False):
@@ -198,12 +221,16 @@ class CappedDeepSeekTransport(httpx.BaseTransport):
         try:
             if self._closed or self._blocked:
                 _reject("PILOT_SPEND_BLOCKED")
-            if self._requests >= MAX_REQUESTS:
+            next_reserved_microcny = (self._requests + 1) * self._reserve
+            if self._requests >= MAX_REQUESTS or next_reserved_microcny > HARD_LIMIT_MICROCNY:
                 raise ModelRequestRejected(
                     BudgetErrorCode.MODEL_REQUEST_LIMIT_EXCEEDED, "PILOT_SPEND_LIMIT"
                 ) from None
             try:
-                request, digest, required = _admit(request)
+                request, digest, required, output = _admit(request)
+                if output != self._output_bound:
+                    raise ModelRequestRejected(BudgetErrorCode.MODEL_REQUEST_REJECTED,
+                                               "PILOT_REQUEST_REJECTED:MODEL_POLICY")
                 if required > self._input_bound:
                     raise ModelRequestRejected(BudgetErrorCode.MODEL_REQUEST_REJECTED,
                                                "PILOT_REQUEST_REJECTED:INPUT_BOUND")
@@ -244,14 +271,15 @@ class CappedDeepSeekTransport(httpx.BaseTransport):
                         raise ValueError("usage")
                     incoming, outgoing = usage.get("prompt_tokens"), usage.get("completion_tokens")
                     if (type(incoming) is not int or not 0 <= incoming <= self._input_bound
-                            or type(outgoing) is not int or not 0 <= outgoing <= OUTPUT_TOKENS):
+                            or type(outgoing) is not int or not 0 <= outgoing <= self._output_bound):
                         raise ValueError("usage bounds")
                     if "total_tokens" in usage and (type(usage["total_tokens"]) is not int
                                                     or usage["total_tokens"] != incoming + outgoing):
                         raise ValueError("usage total")
+                    reasoning = reasoning_tokens(usage)
                     cost = incoming * 2 + outgoing * 8
                     self._record("SETTLED", ordinal=self._requests, prompt_tokens=incoming,
-                                 completion_tokens=outgoing, cost_microcny=cost)
+                                 completion_tokens=outgoing, reasoning_tokens=reasoning, cost_microcny=cost)
                     self._settled += cost
                     headers = [(key, value) for key, value in response.headers.raw
                                if key.lower() not in (b"content-encoding", b"content-length")]

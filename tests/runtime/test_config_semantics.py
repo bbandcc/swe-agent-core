@@ -15,6 +15,21 @@ from tests.runtime._config_support import (
 
 
 class SemanticConfigDigestTests(RunConfigTestCase):
+    def test_r8_v7_arm_identities(self):
+        from agent.evaluation.r8_controls import ARMS, arm_config
+        from agent.runtime import RunConfig
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            workspace = root / "src"
+            workspace.mkdir()
+            model = ModelSettings("deepseek", "deepseek-v4-flash", "https://api.deepseek.com", None)
+            base = RunConfig(workspace, root / "runtime", model, 2048, (), timeout_seconds=1100, max_steps=100)
+            digests = {arm: semantic_config_digest(arm_config(base, arm)) for arm in ARMS}
+            self.assertEqual(len(set(digests.values())), 7)
+            self.assertEqual(digests["C0"], "948b5b801dfecc29209c2e2be63e833676dd701b2cf306f92f51e41548dcb4b5")
+            self.assertEqual(digests["C5"], "32d18b03d6d3057fc7398afe4dfbbf572db4e6f6339250664d1d949c449fe741")
+            self.assertEqual(digests["C6"], "b0c22b8bdd09552db6b12d6e22c7845a811faf5ea5196ba900ffb1e61c6378bf")
+
     def test_opt_in_graph_policies_are_bound_to_resume_identity(self):
         from agent.verification import RepairPolicy
         with tempfile.TemporaryDirectory() as directory:
@@ -22,13 +37,15 @@ class SemanticConfigDigestTests(RunConfigTestCase):
             # Captured before observation masking and local retries entered v7.
             self.assertEqual(semantic_config_digest(config),
                              "a46a98fdac455c473936eeef26b1b5bf44b5873a37256042833f26f071f4c2ba")
-            for field, invalid in (("last_n_observations", (True, -1, 1.5, "1")),
+            for field, invalid in (("thinking_mode", ("auto", "", True, None, 1)),
+                                   ("last_n_observations", (True, -1, 1.5, "1")),
                                    ("format_retry_limit", (True, False, -1, 2, 1.0, None)),
                                    ("local_retry_limit", (True, -1, 3, 1.5, None))):
                 for value in invalid:
                     with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                         replace(config, **{field: value})
-            variants = [config, replace(config, format_retry_limit=1), *(replace(config, last_n_observations=n) for n in (0, 1, 2)),
+            variants = [config, replace(config, thinking_mode="enabled"),
+                        replace(config, format_retry_limit=1), *(replace(config, last_n_observations=n) for n in (0, 1, 2)),
                         *(replace(config, local_retry_limit=n) for n in (1, 2)),
                         *(replace(config, research_round_limit=n) for n in range(1, 5)),
                         replace(config, repair_policy=RepairPolicy.BOUNDED_F2P_FEEDBACK)]

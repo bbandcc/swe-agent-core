@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import SecretStr
@@ -126,8 +126,11 @@ class RunConfig:
     last_n_observations: int | None = None
     local_retry_limit: int = 0
     format_retry_limit: int = 0
+    thinking_mode: Literal["disabled", "enabled"] = "disabled"
 
     def __post_init__(self) -> None:
+        if type(self.thinking_mode) is not str or self.thinking_mode not in ("disabled", "enabled"):
+            raise RunConfigError(RunConfigErrorCode.INVALID_VALUE, "Invalid thinking_mode.")
         if type(self.format_retry_limit) is not int or self.format_retry_limit not in (0, 1):
             raise RunConfigError(RunConfigErrorCode.INVALID_VALUE, "Invalid format_retry_limit.")
         window = self.last_n_observations

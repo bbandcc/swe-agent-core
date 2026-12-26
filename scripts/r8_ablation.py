@@ -81,6 +81,9 @@ def run(argv=None) -> dict:
                         repair_policy=config.repair_policy.value),
             effective_rounds=config.research_round_limit or NATIVE_ARCHITECT_RESEARCH_ROUNDS,
         )
+        if config.thinking_mode != "disabled":
+            metadata["policy"].update(thinking_mode=config.thinking_mode,
+                                      max_output_tokens=config.model_max_output_tokens)
         if config.format_retry_limit > 0:
             metadata["policy"]["format_retry_limit"] = config.format_retry_limit
         if args.dry_run:

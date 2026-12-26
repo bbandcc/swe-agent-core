@@ -12,6 +12,7 @@ import httpx
 
 from agent.runtime import AgentCodeRevision, AgentRevisionStatus
 from scripts.r8_ablation import run
+from tests.evaluation.test_repository_runtime import invalid_thinking_history
 from tests.evaluation.test_native_r6_profiles import _synthetic_task_and_logs, _make_package_repo
 
 
@@ -48,6 +49,27 @@ class R8RunnerTests(unittest.TestCase):
         self.assertNotIn("sk-fixture", json.dumps(report))
         return report
 
+    def test_c6_usage_and_start_reserve(self):
+        self.assertEqual(self.invoke("C6", "0.131071")["reason"], "insufficient_reservation")
+        self.assertFalse(self.out.exists())
+        self.replies = self.panel_replies()
+        self.finish = "length"
+        self.usage = dict(prompt_tokens=50, completion_tokens=20, completion_tokens_details=dict(reasoning_tokens=12))
+        report = self.invoke("C6", "0.131072")
+        self.assertEqual(report["started"], 1, report)
+        self.assertEqual(report["stage_usage"]["edit"]["known_reasoning_tokens"], 12, report)
+        saved = json.loads((self.out / "summary.json").read_bytes())
+        self.assertEqual(saved["known_reasoning_tokens"], 12 * len(self.calls))
+        self.assertEqual(saved["stage_usage"], report["stage_usage"])
+        self.assertEqual(report["stage_usage"]["edit"]["finish_reasons"], {"length": 1})
+        self.assertEqual(report["known_reasoning_tokens"], len(self.calls) * 12)
+        for call in self.calls:
+            data = json.loads(call.content)
+            self.assertEqual((data["thinking"], data["max_tokens"]), ({"type": "enabled"}, 4096))
+        for path in self.out.rglob("*"):
+            if path.is_file():
+                self.assertNotIn(b"private-test-reasoning", path.read_bytes())
+
     def test_denials_are_pre_dispatch(self):
         for key, value in (("cache_miss", "1"), ("cache_hit", "0"), ("output", "7.99"),
                            ("date", "2020-01-01"), ("balance_cny", "0"), ("model", "foreign")):
@@ -82,21 +104,32 @@ class R8RunnerTests(unittest.TestCase):
             items.append(Work(replace(task, base_commit=sha), "Update solve.", test_patch, bundle))
         return items
 
+    def test_thinking_rejects_invalid_history(self):
+        for message in (dict(role="assistant", content="inspect"), dict(role="tool", tool_call_id="lost")):
+            request = httpx.Request("POST", "https://fixture.invalid", json=dict(
+                thinking=dict(type="enabled"), tools=[dict(type="function")], messages=[message]))
+            self.assertEqual(self.provider(request).status_code, 400)
+
     def provider(self, request):
         self.calls.append(request)
+        if invalid_thinking_history(json.loads(request.content)):
+            return httpx.Response(400, json={"error": {"message": "invalid thinking history"}})
         if not hasattr(self, "replies"):
             raise httpx.ReadTimeout("sk-fixture")
         reply = next(self.replies)
         message = {"role": "assistant", "content": None}
+        if hasattr(self, "finish"):
+            message["reasoning_content"] = "private-test-reasoning"
         if isinstance(reply, tuple):
             message["tool_calls"] = [{"id": "answer", "type": "function", "function": {
                 "name": reply[0], "arguments": json.dumps(reply[1])}}]
         else:
             message["content"] = reply
+        finish = getattr(self, "finish", "stop") if str(reply).startswith("<<<<<<<") else "stop"
         return httpx.Response(200, json={
             "id": "fixture", "object": "chat.completion", "created": 1, "model": "deepseek-v4-flash",
             "choices": [{"index": 0, "message": message,
-                         "finish_reason": "tool_calls" if "tool_calls" in message else "stop"}],
+                         "finish_reason": "tool_calls" if "tool_calls" in message else finish}],
             "usage": getattr(self, "usage", {"prompt_tokens": 50, "completion_tokens": 20, "total_tokens": 70})})
 
     def observe(self, prepared, lease, *, pins, **kwargs):
@@ -138,21 +171,48 @@ class R8RunnerTests(unittest.TestCase):
         self.assertEqual(report["held_microcny"], 0)
         self.assertEqual(report["conservative_cny"], {3: "0.0672", 4: "0.0896"}[report["api_requests"]])
 
-    def panel_replies(self, invalid=()):
+    def test_c6_multiround_tool_evidence(self):
+        self.replies = self.panel_replies(inspect_file=True)
+        self.finish = "stop"
+        report = self.invoke("C6", "0.131072")
+        self.assertEqual(report["resolved"], 1, report)
+        evidence = []
+        for request in self.calls:
+            self.assertLessEqual(len(request.content), 16384)
+            self.assertNotIn(b"reasoning_content", request.content)
+            self.assertNotIn(b"private-test-reasoning", request.content)
+            body = json.loads(request.content)
+            self.assertEqual(body["thinking"]["type"], "enabled")
+            for message in body["messages"]:
+                self.assertIn(message["role"], ("system", "user"))
+                if "[UNTRUSTED PRIOR TOOL OBSERVATIONS]" in message["content"]:
+                    self.assertEqual(message["role"], "user")
+                    for token in ("get_raw_file_content", "file_path", "core.py", "return "):
+                        self.assertIn(token, message["content"])
+                    evidence.append(bool(body.get("tools")))
+        self.assertEqual(evidence, [False, True, False])
+
+    def panel_replies(self, invalid=(), *, inspect_file=False):
         def replies():
             for index, (pins, _) in enumerate(PANEL):
                 package = REVIEWED_RUNNER_PROFILES[pins.key].candidate_policy.editable_prefixes[0]
                 yield ("ResearchStep", {"reasoning":"inspect", "hypothesis":"check solve"})
                 yield ("ResearchEvaluation", {"reasoning":"yes", "is_valid":True})
-                yield "update solve"
+                read = ("get_raw_file_content", {"file_path": package + "/core.py"})
+                if inspect_file:
+                    yield read
+                else:
+                    yield "update solve"
                 if invalid:
                     bad = invalid[index].replace("PACKAGE", package)
                     yield bad
                 yield json.dumps({"tasks":[{"file_path": package + "/core.py", "logical_task":"solve",
                                              "atomic_tasks":[{"atomic_task":"update solve"}]}]})
-                for old in (1, 2):
+                for old, new in ([(1, 3)] if inspect_file else [(1, 2), (2, 3)]):
+                    if inspect_file:
+                        yield read
                     yield "review"
-                    yield f"<<<<<<< SEARCH\n    return {old}\n=======\n    return {old+1}\n>>>>>>> REPLACE"
+                    yield f"<<<<<<< SEARCH\n    return {old}\n=======\n    return {new}\n>>>>>>> REPLACE"
         from agent.evaluation.r8_controls import PANEL
         from agent.evaluation.native_generic_runner import REVIEWED_RUNNER_PROFILES
         return replies()
@@ -466,9 +526,47 @@ class R8RunnerTests(unittest.TestCase):
                         self.fail("unsafe ledger opened")
                 self.assertEqual(set(self.root.rglob("*")), before)
 
+    def test_slot_ledger_direct_path_rejection(self):
+        from argparse import Namespace
+        from agent.evaluation.r8_controls import LedgerRefusal, slot_ledger
+        repo = self.root / "parent" / "repo"
+        repo.mkdir(parents=True)
+        self.enterContext(patch("agent.evaluation.r8_controls.ROOT", repo))
+        before = set(self.root.rglob("*"))
+        for bad in (repo / "inside", repo.parent, self.root / "bad.", self.root / "bad "):
+            for dest, ledger in ((bad, self.out), (self.out, bad)):
+                with self.assertRaises(LedgerRefusal):
+                    with slot_ledger(Namespace(ledger_dir=ledger), Namespace(directory=dest, ledger_dir=ledger)):
+                        self.fail("unsafe ledger opened")
+                self.assertEqual(set(self.root.rglob("*")), before)
+
+    def test_device_paths_are_rejected_before_ledger_side_effects(self):
+        from argparse import Namespace
+        from agent.evaluation.r8_controls import LedgerRefusal, slot_ledger
+
+        repo = self.root / "repo"
+        repo.mkdir()
+        self.enterContext(patch("agent.evaluation.r8_controls.ROOT", repo))
+        before = set(self.root.rglob("*"))
+        with (patch.object(Path, "mkdir", side_effect=AssertionError("mkdir reached")) as mkdir,
+              patch("agent.evaluation.r8_controls.BatchJournalLock",
+                    side_effect=AssertionError("lock reached")) as lock):
+            for prefix in ("\\\\?\\", "\\\\.\\", "//?/", "//./"):
+                ledger = Path(prefix + str(repo / "ledger_probe"))
+                with self.subTest(prefix=prefix):
+                    args = Namespace(ledger_dir=ledger, batch="B1")
+                    approval = Namespace(directory=self.out, ledger_dir=ledger)
+                    with self.assertRaisesRegex(LedgerRefusal, "invalid_ledger"):
+                        with slot_ledger(args, approval):
+                            self.fail("device ledger opened")
+                    self.assertEqual(self.main_batch(ledger=ledger)["reason"], "invalid_ledger")
+            mkdir.assert_not_called()
+            lock.assert_not_called()
+        self.assertEqual(set(self.root.rglob("*")), before)
+
     def test_main_gates(self):
         for kwargs in (dict(batch="B5"), dict(ledger=Path.cwd()), dict(cap="NaN"),
-                       dict(cap="0.114687"), *(dict(arm=f"C{i}") for i in range(1, 6))):
+                       dict(cap="0.114687"), *(dict(arm=f"C{i}") for i in range(1, 7))):
             with self.subTest(**kwargs):
                 self.assertEqual(self.main_batch(**kwargs)["status"], "NOT_STARTED")
         self.assertFalse(self.calls)

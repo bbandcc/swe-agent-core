@@ -53,11 +53,14 @@ class Request:
     conservative_cny: Decimal | None
     stage: str = "architect"
     finish_reason: str | None = None
+    reasoning_tokens: int = 0
 
     def __post_init__(self):
-        for count in (self.input_tokens, self.output_tokens):
+        for count in (self.input_tokens, self.output_tokens, self.reasoning_tokens):
             if count is not None and (type(count) is not int or count < 0):
                 raise ValueError("invalid usage")
+        if self.reasoning_tokens > (self.output_tokens or 0):
+            raise ValueError("invalid reasoning usage")
         cost = self.conservative_cny
         if cost is not None and (not isinstance(cost, Decimal) or not cost.is_finite() or cost < 0):
             raise ValueError("invalid estimate")
@@ -131,6 +134,7 @@ def _stage_usage(calls):
             requests=len(group),
             known_input_tokens=sum(c.input_tokens for c in group if c.input_tokens is not None),
             known_output_tokens=sum(c.output_tokens for c in group if c.output_tokens is not None),
+            known_reasoning_tokens=sum(c.reasoning_tokens for c in group),
             finish_reasons=dict(Counter(c.finish_reason for c in group if c.finish_reason)),
         )
     return usage
@@ -229,6 +233,7 @@ def summarize(trials: Iterable[Trial]) -> dict:
         "repair_converted": sum(r.repairs > 0 and r.resolved() for r in rows),
         "api_requests": len(calls), "usage_coverage": _rate(len(covered), len(calls)),
         "known_input_tokens": sum(c.input_tokens for c in covered),
+        "known_reasoning_tokens": sum(c.reasoning_tokens for c in covered),
         "known_output_tokens": sum(c.output_tokens for c in covered),
         "known_cny": subtotal, "conservative_cny": subtotal if len(known) == len(calls) else "UNKNOWN",
         "phase_seconds": dict(phases), "wall_seconds": sum(phases.values()), "trials": details,

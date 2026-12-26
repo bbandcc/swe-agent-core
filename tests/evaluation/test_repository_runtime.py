@@ -9,6 +9,13 @@ import httpx
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 
+def invalid_thinking_history(body):
+    if body.get("thinking", {}).get("type") != "enabled":
+        return False
+    return any(m["role"] == "tool" or (m["role"] == "assistant" and not m.get("reasoning_content"))
+               for m in body["messages"])
+
+
 class RepositoryRuntimeTests(unittest.TestCase):
     def test_bounded_feedback(self):
         cases = [{"case_id": "界" * 4096, "status": "failed"}] + [
@@ -303,7 +310,42 @@ class RepositoryRuntimeTests(unittest.TestCase):
             self.assertEqual([m.model_dump() for m in messages], original)
             self.assertEqual(cap.summary()['requests'],1)
 
-    def sdk_runtime(self, root, reply="local research", usage=None, policy=None, *, json_plan=False):
+    def test_thinking_research_preserves_paired_evidence_within_budget(self):
+        from agent.evaluation.repository_context import project_research_context
+        history = [HumanMessage(content="inspect"), AIMessage(content="hypothesis")]
+        with tempfile.TemporaryDirectory() as directory:
+            runtime, sent, _ = self.sdk_runtime(directory, thinking="enabled")
+            for i in range(2):
+                history += self.exchange("get_raw_file_content", {"content": f"proof-{i}"}, str(i))
+                result = runtime.architect.conduct_research(dict(
+                    implementation_research_scratchpad=history, codebase_structure="src"))
+                self.assertIsNone(result.error_code)
+                self.assertTrue(sent[-1]["tools"])
+                self.assertLessEqual(len(json.dumps(sent[-1]).encode()), 16384)
+                evidence = [m["content"] for m in sent[-1]["messages"] if m["role"] == "user"
+                            and "[UNTRUSTED PRIOR TOOL OBSERVATIONS]" in m["content"]]
+                self.assertEqual(len(evidence), i + 1)
+                for j, block in enumerate(evidence):
+                    self.assertIn(f"proof-{j}", block)
+            repair = runtime.developer.propose_existing_file_edit(dict(
+                task="edit", file_path="a.py", file_content="x", additional_context="", research=history,
+                verification_feedback=dict(attempt=1, status="regression", baseline_results=[], post_results=[])))
+            self.assertIsNone(repair.error_code)
+            prompt = "\n".join(m["content"] for m in sent[-1]["messages"])
+            for token in ("regression", "proof-0", "proof-1"):
+                self.assertIn(token, prompt)
+            self.assertTrue(any(m.type == "ai" for m in project_research_context(history)))
+            for i in range(2, 12):
+                history += self.exchange("get_raw_file_content", {"content": "x" * 1800}, str(i))
+            view = project_research_context(history, thinking_mode="enabled")
+            raw = json.dumps([dict(role=m.type, content=m.content) for m in view], separators=(",", ":"))
+            self.assertLessEqual(len(raw.encode()), 8192)
+            self.assertIn("[CONTEXT OMITTED]", raw)
+            self.assertIn("call_id: 11", raw)
+            self.assertEqual(raw.count("[UNTRUSTED TOOL CALL]"), raw.count("[UNTRUSTED EVIDENCE]"))
+
+    def sdk_runtime(self, root, reply="local research", usage=None, policy=None, *, json_plan=False,
+                    thinking="disabled"):
         from langchain_deepseek import ChatDeepSeek
         from pydantic import SecretStr
         from agent.config import ModelSettings
@@ -313,6 +355,8 @@ class RepositoryRuntimeTests(unittest.TestCase):
         sent = []
         def handler(request):
             sent.append(json.loads(request.content))
+            if invalid_thinking_history(sent[-1]):
+                return httpx.Response(400, json={"error": {"message": "invalid thinking history"}})
             message = {"role": "assistant", "content": reply}
             if isinstance(reply, dict):
                 message = {"role": "assistant", "content": None, "tool_calls": [{
@@ -323,7 +367,9 @@ class RepositoryRuntimeTests(unittest.TestCase):
                 "finish_reason": "stop"}], "usage": usage or {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}})
         ledger_directory = tempfile.TemporaryDirectory()
         self.addCleanup(ledger_directory.cleanup)
-        cap = CappedDeepSeekTransport(httpx.MockTransport(handler), Path(ledger_directory.name) / "ledger")
+        tokens = 4096 if thinking == "enabled" else 2048
+        cap = CappedDeepSeekTransport(httpx.MockTransport(handler), Path(ledger_directory.name) / "ledger",
+                                      output_bound=tokens)
         client = httpx.Client(transport=cap, trust_env=False)
         self.addCleanup(client.close)
         settings = ModelSettings("deepseek", "deepseek-flash", "https://api.deepseek.com", SecretStr("local-runtime-dummy"))
@@ -331,9 +377,9 @@ class RepositoryRuntimeTests(unittest.TestCase):
             self.assertEqual(max_retries, 0)
             return ChatDeepSeek(model=settings.model, api_key=settings.api_key, base_url=settings.base_url,
                 max_tokens=max_output_tokens, timeout=request_timeout_seconds, max_retries=0,
-                extra_body={"thinking": {"type": "disabled"}}, http_client=client)
+                extra_body={"thinking": {"type": thinking}}, http_client=client)
         runtime = build_repository_runtimes(settings, Path(root), model_factory=factory,
-            policy=policy or CandidatePolicy(), json_plan=json_plan)
+            policy=policy or CandidatePolicy(), json_plan=json_plan, thinking_mode=thinking, max_output_tokens=tokens)
         return runtime, sent, cap
 
     def test_typed_multifile_multistep_plan_uses_independent_workspace_scope(self):

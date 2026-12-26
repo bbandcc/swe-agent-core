@@ -21,7 +21,7 @@ from agent.evaluation.native_nontls_profile import (
     SYMPY14308, SYMPY18835, XARRAY4094, XARRAY4493,
 )
 from agent.evaluation.pilot_spend import (
-    FLASH_WIRE_IDS, INPUT_TOKENS, OUTPUT_TOKENS, RESERVE_MICROCNY,
+    FLASH_WIRE_IDS, INPUT_TOKENS, OUTPUT_TOKENS, RESERVE_MICROCNY, reservation_microcny,
 )
 from agent.evaluation.trial_spend import TRIAL_LIMIT_MICROCNY
 from agent.runtime import AgentCodeRevision, RunConfig
@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MODEL = "deepseek-v4-flash"
 PRICE_SOURCE = "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/"
 TARGET = "https://github.com/bbandcc/swe-agent-core"
-ARMS = ("C0", "C1", "C2", "C3", "C4", "C5")
+ARMS = ("C0", "C1", "C2", "C3", "C4", "C5", "C6")
 # Frozen R8 panel, SWE-bench dataset revision 6ec7bb89b9342f664a54a6e0a6ea6501d3437cc2.
 PANEL = (
     (SPHINX8435, "5d8d6275a54f2c5fb72b82383b5712c22d337634"),
@@ -64,12 +64,18 @@ BATCHES = MappingProxyType({
 })
 
 
+def start_reserve(arm: str) -> int:
+    return reservation_microcny(INPUT_TOKENS, 4096 if arm == "C6" else OUTPUT_TOKENS)
+
+
 def arm_config(base: RunConfig, arm: str) -> RunConfig:
-    """Vary exactly one setting, clearing any inherited experimental overrides."""
+    """Apply one independent experiment to the supplied baseline."""
     if arm not in ARMS:
         raise ValueError("unknown arm")
     return replace(
-        base, last_n_observations=4 if arm == "C1" else None,
+        base, thinking_mode="enabled" if arm == "C6" else "disabled",
+        model_max_output_tokens=4096 if arm == "C6" else base.model_max_output_tokens,
+        last_n_observations=4 if arm == "C1" else None,
         research_round_limit=3 if arm == "C2" else None,
         format_retry_limit=1 if arm == "C5" else 0,
         local_retry_limit=2 if arm == "C3" else 0,
@@ -94,21 +100,39 @@ class Approval:
     receipt_sha256: str
     arm: str
     global_budget: int | None = None
+    ledger_dir: Path | None = None
 
 
 def _overlaps(left, right):
     return left.is_relative_to(right) or right.is_relative_to(left)
 
 
+def _device_path(path):
+    spelling = str(path).replace("\\", "/") + "/"
+    return "//?/" in spelling or "//./" in spelling
+
+
 def _outside(path):
-    return (path.is_absolute() and ".." not in path.parts and not _overlaps(path, ROOT)
-            and path.parent.is_dir() and not _legacy(path) and not _legacy(path.resolve())
-            and not any(p.is_symlink() or p.is_junction() for p in (path, *path.parents))
-            and path.resolve() == path)
+    if (not isinstance(path, Path) or _device_path(path) or not path.is_absolute()
+            or _overlaps(path, ROOT) or _legacy(path)
+            or any(part.endswith((".", " ")) for part in path.parts)):
+        return False
+    try:
+        if (not path.parent.is_dir()
+                or any(p.is_symlink() or p.is_junction() for p in (path, *path.parents))):
+            return False
+        resolved = path.resolve()
+        if resolved != path or _device_path(resolved) or _overlaps(resolved, ROOT) or _legacy(resolved):
+            return False
+        # The leaf may be new, but every parent must be outside the repository by identity.
+        existing = (path, *path.parents) if path.exists() else path.parents
+        return not any(ancestor.samefile(ROOT) for ancestor in existing)
+    except (OSError, RuntimeError, ValueError):
+        return False
 
 
 def _regular(path):
-    if not path or _legacy(path) or ".." in path.parts or _legacy(path.resolve()):
+    if not path or _device_path(path) or _legacy(path) or ".." in path.parts or _legacy(path.resolve()):
         raise ValueError
     if any(p.is_symlink() or p.is_junction() for p in (path, *path.parents)):
         raise ValueError
@@ -198,11 +222,15 @@ def admit(args):
 
     reason = "invalid_path"
     try:
-        for path in (args.cohort_dir, args.price_snapshot, args.env_file, args.ci_receipt):
-            if path and (_legacy(path) or _legacy(path.resolve())):
-                return refused("legacy_ledger")
         dest = args.cohort_dir
-        if dest and (dest.exists() or not _outside(dest)):
+        for path in (dest, args.price_snapshot, args.env_file, args.ci_receipt):
+            if not path:
+                continue
+            if _device_path(path):
+                return refused("invalid_cohort" if path is dest else reason)
+            if _legacy(path) or _legacy(path.resolve()):
+                return refused("legacy_ledger")
+        if dest and (not _outside(dest) or dest.exists()):
             return refused("invalid_cohort")
         global_budget = None
         ledger = args.ledger_dir
@@ -236,7 +264,7 @@ def admit(args):
             return refused("invalid_authorization")
         ceiling = Decimal(len(PANEL) * TRIAL_LIMIT_MICROCNY) / 1_000_000
         limit = min(budget, ceiling) * 1_000_000
-        if limit < RESERVE_MICROCNY:
+        if limit < start_reserve(args.arm):
             return refused("insufficient_reservation")
         reason = "invalid_ci"
         revision = detect_agent_code_revision(ROOT)
@@ -244,7 +272,7 @@ def admit(args):
         reason = "invalid_price"
         price = _price(args.price_snapshot, budget)
         reason = "invalid_env"
-        return Approval(dest, revision, _model(args.env_file), int(limit), price, receipt, args.arm, global_budget)
+        return Approval(dest, revision, _model(args.env_file), int(limit), price, receipt, args.arm, global_budget, ledger)
     except (OSError, RuntimeError, KeyError, TypeError, ValueError, DecimalException):
         return refused(reason)
 
@@ -319,8 +347,10 @@ def _history(raw, batch):
 @contextmanager
 def slot_ledger(args, approval):
     """Serialize the complete batch, including balance replay and crash recovery checks."""
-    directory = args.ledger_dir
-    if not _outside(directory) or _overlaps(directory, approval.directory):
+    directory = getattr(approval, "ledger_dir", args.ledger_dir)
+    if (directory != args.ledger_dir
+            or not _outside(directory) or not _outside(approval.directory)
+            or _overlaps(directory, approval.directory)):
         raise LedgerRefusal("invalid_ledger")
     directory.mkdir(mode=0o700, exist_ok=True)
     path = directory / "main16-slots.jsonl"

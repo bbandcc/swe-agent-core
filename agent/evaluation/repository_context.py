@@ -387,8 +387,37 @@ def file_window_start(values: dict, source: bytes, limit: int) -> int:
     return max(0, anchor - limit // 2) if anchor is not None else 0
 
 
+def _thinking_history(rendered: list[AnyMessage]) -> list[AnyMessage]:
+    """Keep each rendered exchange atomic without replaying assistant reasoning."""
+    history = []
+    index = 0
+    while index < len(rendered):
+        item = rendered[index]
+        index += 1
+        if item.type != "ai":
+            history.append(item)
+            continue
+        content = item.content
+        if _is_exchange(rendered, index - 1):
+            content = f"[UNTRUSTED PRIOR TOOL OBSERVATIONS]\n{content}\n{rendered[index].content}"
+            index += 1
+        else:
+            content = f"[UNTRUSTED PRIOR ASSISTANT TEXT]\n{content}"
+        history.append(HumanMessage(content=content))
+    return history
+
+
+def _is_exchange(rendered, index):
+    current = rendered[index]
+    return (current.type == "ai" and isinstance(current.content, str)
+            and current.content.startswith("[UNTRUSTED TOOL CALL]")
+            and index + 1 < len(rendered) and rendered[index + 1].type == "human"
+            and isinstance(rendered[index + 1].content, str)
+            and rendered[index + 1].content.startswith(UNTRUSTED_EVIDENCE_MARKER))
+
+
 def project_research_context(messages: Sequence[AnyMessage], *, max_bytes: int = 8192,
-                             max_messages: int = 14) -> list[AnyMessage]:
+                             max_messages: int = 14, thinking_mode: str = "disabled") -> list[AnyMessage]:
     """Render a bounded view, retaining the first task and recent complete pairs.
 
     Budget covers serialized role/content only; callers must still validate the
@@ -400,6 +429,8 @@ def project_research_context(messages: Sequence[AnyMessage], *, max_bytes: int =
     if not messages:
         return []
     rendered = render_tool_messages(messages)
+    if thinking_mode == "enabled":
+        rendered = _thinking_history(rendered)
     def encoded(items):
         return json.dumps([{"role": item.type, "content": item.content} for item in items],
                           ensure_ascii=False, separators=(",", ":")).encode()
@@ -411,14 +442,10 @@ def project_research_context(messages: Sequence[AnyMessage], *, max_bytes: int =
         return rendered
     groups, index = [], start
     while index < len(rendered):
-        current = rendered[index]
-        if (current.type == "ai" and isinstance(current.content, str) and current.content.startswith("[UNTRUSTED TOOL CALL]")
-                and index + 1 < len(rendered) and rendered[index + 1].type == "human"
-                and isinstance(rendered[index + 1].content, str)
-                and rendered[index + 1].content.startswith("[UNTRUSTED EVIDENCE]")):
+        if _is_exchange(rendered, index):
             groups.append(rendered[index:index + 2]); index += 2
         else:
-            groups.append([current]); index += 1
+            groups.append([rendered[index]]); index += 1
     tail = []
     for group in reversed(groups):
         proposed = group + tail

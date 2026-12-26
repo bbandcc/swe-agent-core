@@ -48,16 +48,17 @@ def _in_stage(stage, call):
 
 def _dependencies(config, policy, client, edits, breakdown, remaining_requests):
     def factory(settings, *, max_output_tokens, request_timeout_seconds, max_retries):
-        if max_retries != 0 or max_output_tokens != 2048:
+        if max_retries != 0 or max_output_tokens != config.model_max_output_tokens:
             raise ValueError("unapproved model limits")
         return ChatDeepSeek(
             model=settings.model, base_url=settings.base_url, api_key=settings.api_key,
-            max_tokens=2048, max_retries=0, timeout=request_timeout_seconds,
-            extra_body={"thinking": {"type": "disabled"}}, http_client=client,
+            max_tokens=max_output_tokens, max_retries=0, timeout=request_timeout_seconds,
+            extra_body={"thinking": {"type": config.thinking_mode}}, http_client=client,
         )
 
     dependencies = build_repository_runtimes(
         config.model, config.workspace_root, model_factory=factory, policy=policy, json_plan=True,
+        max_output_tokens=config.model_max_output_tokens, thinking_mode=config.thinking_mode,
     )
     source = dependencies.developer
     developer = replace(

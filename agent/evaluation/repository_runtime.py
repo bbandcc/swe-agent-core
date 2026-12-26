@@ -123,7 +123,7 @@ def _feedback_view(feedback: dict) -> str:
     return compact(view)
 
 
-def _view(values: dict) -> dict:
+def _view(values: dict, thinking_mode: str) -> dict:
     projected = dict(values)
     feedback = values.get("verification_feedback")
     if feedback and ("baseline_results" in feedback or "post_results" in feedback):
@@ -172,7 +172,7 @@ def _view(values: dict) -> dict:
         architect_history = key in ("implementation_research_scratchpad", "research_findings")
         limit = remaining if architect_history else min(HISTORY_BYTES, remaining)
         try:
-            projected[key] = project_research_context(messages, max_bytes=limit)
+            projected[key] = project_research_context(messages, max_bytes=limit, thinking_mode=thinking_mode)
         except ContextBudgetError:
             if not architect_history or "codebase_structure" not in values:
                 raise
@@ -180,7 +180,7 @@ def _view(values: dict) -> dict:
             # Keep the entire bounded scope header and explicit excerpt metadata.
             projected["codebase_structure"] = _excerpt(values["codebase_structure"], MAX_SCOPE_BYTES, "TREE")
             remaining = MAX_VALUES_BYTES - encoded_size() + 2
-            projected[key] = project_research_context(messages, max_bytes=remaining)
+            projected[key] = project_research_context(messages, max_bytes=remaining, thinking_mode=thinking_mode)
     if encoded_size() > MAX_VALUES_BYTES:
         raise ContextBudgetError("Combined runtime inputs exceed the model-view budget.")
     return projected
@@ -189,13 +189,16 @@ def _view(values: dict) -> dict:
 def build_repository_runtimes(settings, workspace_root: Path, *, model_factory,
                               policy: CandidatePolicy = CandidatePolicy(), pricing=None,
                               secret_filter=None, access_policy: WorkspaceAccessPolicy | None = None,
-                              model_request_timeout_seconds: float = 45.0, json_plan: bool = False) -> RepositoryRuntimes:
+                              model_request_timeout_seconds: float = 45.0, json_plan: bool = False,
+                              max_output_tokens: int = 2048, thinking_mode: str = "disabled") -> RepositoryRuntimes:
     """Create lazy model seams; caller supplies the final guarded HTTP client.
 
     Partial views affect only model inputs; S1 receives the original working
     transaction through the existing Developer graph. Complete HTTP envelopes
     still require the caller's provider/financial admission boundary.
     """
+    if type(max_output_tokens) is not int or max_output_tokens not in (2048, 4096):
+        raise ValueError("Invalid repository output allowance.")
     if type(policy) is not CandidatePolicy:
         raise ValueError("An independent candidate policy is required.")
     if (type(model_request_timeout_seconds) not in (int, float)
@@ -209,14 +212,14 @@ def build_repository_runtimes(settings, workspace_root: Path, *, model_factory,
         with workspace_root_scope(workspace_root, access_policy=access):
             return _excerpt(load_structure(), TREE_VIEW_BYTES, "TREE")
     def factory(*args, **kwargs):
-        if kwargs.get("max_retries") != 0 or kwargs.get("max_output_tokens") != 2048:
+        if kwargs.get("max_retries") != 0 or kwargs.get("max_output_tokens") != max_output_tokens:
             raise ValueError("Repository research has no provider retries or changed output allowance.")
         return model_factory(*args, **kwargs)
     common = dict(model_factory=factory, research_tools=tools, load_codebase_structure=structure,
                   model_request_timeout_seconds=model_request_timeout_seconds,
                   model_retry_policy=ModelRetryPolicy(max_attempts=1))
-    architect = durable_architect_runtime(settings, 2048, pricing, json_plan=json_plan, **common)
-    developer = durable_developer_runtime(settings, 2048, pricing, workspace_root=workspace_root,
+    architect = durable_architect_runtime(settings, max_output_tokens, pricing, json_plan=json_plan, **common)
+    developer = durable_developer_runtime(settings, max_output_tokens, pricing, workspace_root=workspace_root,
         secret_filter=secret_filter, access_policy=access, **common)
     def guarded(call, *, validate_plan=False):
         def invoke(values):
@@ -225,7 +228,7 @@ def build_repository_runtimes(settings, workspace_root: Path, *, model_factory,
                     # Keep the graph's correction signal without carrying the generated schema.
                     retry = "\nRegenerate a valid plan." if "\nRegenerate " in values["output_format"] else ""
                     values = {**values, "output_format": _PLAN_FORMAT + retry}
-                projected = _view(inject_repository_scope(values,policy,access))
+                projected = _view(inject_repository_scope(values, policy, access), thinking_mode)
             except (ContextBudgetError, TypeError, ValueError, UnicodeError) as error:
                 reason = _INPUT_REFUSALS.get(str(error), "INVALID_MODEL_VIEW")
                 return replace(capture_model_exception(BudgetErrorCode.MODEL_REQUEST_REJECTED),

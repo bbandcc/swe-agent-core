@@ -13,7 +13,7 @@ import threading
 import httpx
 
 from agent.evaluation.pilot_spend import (
-    CappedDeepSeekTransport, INPUT_TOKENS, request_input_bound, reservation_microcny,
+    CappedDeepSeekTransport, INPUT_TOKENS, request_bounds, OUTPUT_TOKENS, reservation_microcny,
 )
 from agent.runtime.budget import BudgetErrorCode
 from agent.runtime.calls import ModelRequestRejected
@@ -77,18 +77,19 @@ class SettledTrialTransport(httpx.BaseTransport):
             if self._closed or self._attempts >= MAX_REQUESTS:
                 raise ModelRequestRejected(BudgetErrorCode.MODEL_REQUEST_LIMIT_EXCEEDED, "TRIAL_ALLOWANCE_EXHAUSTED")
             try:
-                bound = request_input_bound(request) if self._r8 else INPUT_TOKENS
+                bound, output = request_bounds(request) if self._r8 else (INPUT_TOKENS, OUTPUT_TOKENS)
             except ModelRequestRejected:
                 self._attempts += 1
                 self._record("REJECTED_NOT_DISPATCHED", attempt=self._attempts, released_microcny=0)
                 raise
-            reserve = reservation_microcny(bound)
+            reserve = reservation_microcny(bound, output)
             if self._known + reserve > self._limit:
                 raise ModelRequestRejected(BudgetErrorCode.MODEL_REQUEST_LIMIT_EXCEEDED, "TRIAL_ALLOWANCE_EXHAUSTED")
             self._attempts += 1
             requests_before = self._requests
             child = CappedDeepSeekTransport(_BorrowedTransport(self._inner),
-                                           self._directory / f"request-{self._attempts:03}.jsonl", input_bound=bound)
+                                           self._directory / f"request-{self._attempts:03}.jsonl", input_bound=bound,
+                                           output_bound=output)
             self._held = reserve
             try:
                 self._record("RESERVED", attempt=self._attempts, microcny=self._held)

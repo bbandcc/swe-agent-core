@@ -13,19 +13,84 @@ def body():
 
 
 class TrialSpendTests(unittest.TestCase):
+    def test_capped_transport_enforces_cumulative_non_refundable_reservation(self):
+        from agent.evaluation.pilot_spend import CappedDeepSeekTransport
+
+        url = "https://api.deepseek.com/chat/completions"
+        for mode, output, admitted in (("enabled", 4096, 7), ("disabled", 2048, 8)):
+            with self.subTest(output=output), tempfile.TemporaryDirectory() as directory:
+                sent = []
+
+                def provider(request):
+                    sent.append(request)
+                    return httpx.Response(200, json={"model": "deepseek-flash", "usage": {
+                        "prompt_tokens": 49152, "completion_tokens": output,
+                    }})
+
+                cap = CappedDeepSeekTransport(httpx.MockTransport(provider), Path(directory) / "ledger",
+                                             output_bound=output)
+                payload = dict(body(), thinking={"type": mode}, max_tokens=output)
+                with httpx.Client(transport=cap) as client:
+                    for _ in range(admitted):
+                        self.assertEqual(client.post(url, json=payload).status_code, 200)
+                    before = cap.summary()
+                    with self.assertRaisesRegex(ModelRequestRejected, "^PILOT_SPEND_LIMIT$") as caught:
+                        client.post(url, json=payload)
+                    self.assertEqual(caught.exception.error_code.value, "model_request_limit_exceeded")
+                    self.assertEqual(cap.summary(), before)
+
+                self.assertEqual(len(sent), admitted)
+                self.assertEqual(before["requests"], admitted)
+                self.assertEqual(before["hard_limit_microcny"], 1_000_000)
+                self.assertEqual(before["reserved_microcny"], 917_504)
+                self.assertEqual(before["settled_microcny"], 917_504)
+                self.assertFalse(before["unknown"])
+
+    def test_capped_transport_rejects_unfolded_thinking_history_before_dispatch(self):
+        from agent.evaluation.pilot_spend import CappedDeepSeekTransport
+
+        sent = []
+
+        def provider(request):
+            sent.append(request)
+            return httpx.Response(200, json={"model": "deepseek-flash",
+                "usage": {"prompt_tokens": 10, "completion_tokens": 10}})
+
+        tools = [{"type": "function", "function": {"name": "inspect", "description": "Inspect",
+                                                   "parameters": {"type": "object"}}}]
+        with tempfile.TemporaryDirectory() as directory:
+            cap = CappedDeepSeekTransport(httpx.MockTransport(provider), Path(directory) / "ledger",
+                                         output_bound=4096)
+            before = cap.summary()
+            with httpx.Client(transport=cap) as client:
+                for wire_tools in ({"tools": tools}, {}):
+                    for role in ("assistant", "tool"):
+                        with self.subTest(role=role, tools=bool(wire_tools)):
+                            payload = dict(body(), thinking={"type": "enabled"}, max_tokens=4096, **wire_tools)
+                            payload["messages"].extend([{"role": role, "content": "Old reply"},
+                                                        {"role": "user", "content": "Continue"}])
+                            with self.assertRaisesRegex(ModelRequestRejected, "PILOT_REQUEST_REJECTED:MESSAGE_SCHEMA"):
+                                client.post("https://api.deepseek.com/chat/completions", json=payload)
+            self.assertEqual(sent, [])
+            self.assertEqual(cap.summary(), before)
+
     def test_r8_exact_reservation_and_one_microcny_shortfall(self):
+        for mode, output in (("disabled", 2048), ("enabled", 4096)):
+            with self.subTest(mode=mode):
+                self.check_reserve(dict(body(), max_tokens=output, thinking={"type": mode}), output)
+
+    def check_reserve(self, payload, output):
         from agent.evaluation.trial_spend import SettledTrialTransport
-        payload = body()
         payload["messages"][0]["content"] = "测量" * 80
         size = len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode())
         bound = 2 * size + 256 * 2 + 4096
-        reserve = 2 * bound + 8 * 2048
+        reserve = 2 * bound + 8 * output
         for delta in (0, -1):
             calls = []
             def provider(request):
                 calls.append(request)
                 return httpx.Response(200, json={"model":"deepseek-flash",
-                    "usage":{"prompt_tokens":bound, "completion_tokens":2048}})
+                    "usage":{"prompt_tokens":bound, "completion_tokens":output}})
             with tempfile.TemporaryDirectory() as directory:
                 root = Path(directory) / "trial"
                 cap = SettledTrialTransport(httpx.MockTransport(provider), root, r8_limit_microcny=reserve+delta)
@@ -63,6 +128,41 @@ class TrialSpendTests(unittest.TestCase):
                 client.post(url, json=body())
             self.assertEqual(cap.summary()["upper_microcny"], 123592)
             self.assertEqual(cap.summary()["requests"], 2)
+
+    def test_reasoning_is_included_in_completion_cost(self):
+        from agent.evaluation.trial_spend import SettledTrialTransport
+        usage = dict(prompt_tokens=100, completion_tokens=4000, reasoning_tokens=3500)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "trial"
+            provider = httpx.MockTransport(lambda _: httpx.Response(200, json=dict(model="deepseek-flash", usage=usage)))
+            cap = SettledTrialTransport(provider, root, r8_limit_microcny=200000)
+            with httpx.Client(transport=cap) as client:
+                payload = dict(body(), max_tokens=4096, thinking={"type": "enabled"})
+                for _ in range(5):
+                    client.post("https://api.deepseek.com/chat/completions", json=payload)
+                with self.assertRaises(ModelRequestRejected):
+                    client.post("https://api.deepseek.com/chat/completions", json=payload)
+            self.assertEqual(cap.summary()["upper_microcny"], 5 * 32200)
+            self.assertEqual(cap.summary()["requests"], 5)
+            receipt = json.loads((root / "request-001.jsonl").read_bytes().splitlines()[-1])
+            self.assertEqual(receipt["reasoning_tokens"], 3500)
+
+    def test_inconsistent_reasoning_stops_dispatch(self):
+        from agent.evaluation.trial_spend import SettledTrialTransport
+        for counts in (dict(reasoning_tokens=1), dict(completion_tokens=1, reasoning_tokens=2),
+                       dict(completion_tokens=1, completion_tokens_details={"reasoning_tokens": 2})):
+            def provider(request):
+                return httpx.Response(200, json=dict(model="deepseek-flash", usage=dict(prompt_tokens=1, **counts)))
+            with tempfile.TemporaryDirectory() as directory:
+                cap = SettledTrialTransport(httpx.MockTransport(provider), Path(directory)/"trial",
+                                            r8_limit_microcny=200000)
+                with httpx.Client(transport=cap) as client:
+                    for _ in range(2):
+                        with self.assertRaises(httpx.TransportError):
+                            client.post("https://api.deepseek.com/chat/completions", json=body())
+                self.assertTrue(cap.summary()["unknown"])
+                self.assertEqual(cap.summary()["requests"], 1)
+                self.assertGreater(cap.summary()["held_microcny"], 0)
 
     def test_r8_over_bound_is_unknown_and_never_releases_hold(self):
         from agent.evaluation.trial_spend import SettledTrialTransport

@@ -12,9 +12,9 @@ import httpx
 
 from agent.evaluation.native_generic_runner import reviewed_runner_profile_for_task
 from agent.evaluation.native_nontls_profile import XARRAY4493
-from agent.evaluation.pilot_spend import RESERVE_MICROCNY
+from agent.evaluation.pilot_spend import reasoning_tokens
 from agent.evaluation.r8_controls import (
-    Approval, BATCHES, LedgerRefusal, PANEL, ROOT, admit, arm_config, slot_ledger, still_current,
+    Approval, BATCHES, LedgerRefusal, PANEL, ROOT, admit, arm_config, slot_ledger, start_reserve, still_current,
 )
 from agent.evaluation.r8_inputs import Work, load_panel, SPECIAL_ROWS
 from agent.evaluation.r8_metrics import Request, Trial, summarize
@@ -57,7 +57,21 @@ class _Allowance(httpx.BaseTransport):
                 if reason not in ("stop", "length", "tool_calls", "content_filter", "insufficient_system_resource"):
                     reason = None
                 self.calls.append(Request(usage["prompt_tokens"], usage["completion_tokens"],
-                                          Decimal(cost) / 1_000_000, request_stage.get(), reason))
+                                          Decimal(cost) / 1_000_000, request_stage.get(), reason, reasoning_tokens(usage)))
+                # Keep private reasoning out of SDK messages and graph checkpoints.
+                if isinstance(choices, list):
+                    redacted = False
+                    for choice in choices:
+                        message = choice.get("message") if isinstance(choice, dict) else None
+                        if isinstance(message, dict) and "reasoning_content" in message:
+                            del message["reasoning_content"]
+                            redacted = True
+                    if not redacted:
+                        return response
+                    headers = [(k, v) for k, v in response.headers.raw if k.lower() != b"content-length"]
+                    response.close()
+                    return httpx.Response(response.status_code, json=body, headers=headers,
+                                          request=request, extensions=response.extensions)
                 return response
             finally:
                 if len(self.calls) < self.cap.summary()["requests"]:
@@ -136,7 +150,7 @@ def _run_batch(args, approval, ledger):
         rows = [Trial(p.task_id, digest, "scheduled") for p, _ in selected]
         manifest = dict(
             arm=approval.arm, agent_commit=approval.revision.commit_sha, model=approval.model.model,
-            provider=approval.model.provider, thinking="disabled", max_steps=base.max_steps,
+            provider=approval.model.provider, thinking=base.thinking_mode, max_steps=base.max_steps,
             timeout_seconds=base.timeout_seconds, max_output_tokens=base.model_max_output_tokens,
             policy=dict(last_n_observations=base.last_n_observations,
                         research_round_limit=base.research_round_limit,
@@ -145,6 +159,8 @@ def _run_batch(args, approval, ledger):
             budget_microcny=approval.budget, trial_limit_microcny=TRIAL_LIMIT_MICROCNY,
             panel={p.task_id: dict(base_commit=sha, image=p.image) for p, sha in selected},
         )
+        if base.thinking_mode != "disabled":
+            manifest["policy"].update(thinking_mode=base.thinking_mode, max_output_tokens=base.model_max_output_tokens)
         if base.format_retry_limit:
             manifest["policy"]["format_retry_limit"] = base.format_retry_limit
         dest.mkdir(mode=0o700, exist_ok=False)
@@ -171,7 +187,7 @@ def _run_batch(args, approval, ledger):
             stop = "gate_drift"
             break
         # Each task gets a fresh allowance. Only the cohort balance carries over.
-        if left < RESERVE_MICROCNY:
+        if left < start_reserve(approval.arm):
             stop = "budget_exhausted"
             break
         root = dest / work.task.instance_id
@@ -262,7 +278,7 @@ def _receipt(row, detail, spend, ledger):
                   status=row.state, cleanup_status=row.cleanup, owner_sealed=row.cleaned(),
                   settled_microcny=spend["known_microcny"], held_microcny=spend["held_microcny"],
                   unknown=spend["unknown"], edit_counts=one["edits"])
-    for key in ("api_requests", "known_input_tokens", "known_output_tokens", "conservative_cny"):
+    for key in ("api_requests", "known_input_tokens", "known_output_tokens", "known_reasoning_tokens", "conservative_cny"):
         result[key] = one[key]
     for key in ("f2p", "p2p"):
         result[key + "_count"] = len(detail[key])
