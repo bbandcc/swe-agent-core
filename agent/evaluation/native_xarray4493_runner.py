@@ -2,6 +2,7 @@
 from dataclasses import asdict,replace
 from pathlib import Path
 import json
+import math
 import time
 import uuid
 from agent.evaluation import native_nontls_lease as ownership
@@ -80,8 +81,12 @@ class NativeXarray4493Runner:
                  owner_root,execution_deadline):
         if type(task) is not NativeTaskSpec or profile.sha(profile.encoded(asdict(task)))!=profile.SPEC:
             raise ValueError('Fixed Xarray spec required')
-        profile.check_deadline(execution_deadline)
-        if execution_deadline-time.monotonic()>XARRAY4493.lease_limit_seconds:
+        if type(execution_deadline) not in (int,float) or not math.isfinite(execution_deadline):
+            raise ValueError('finite_xarray4493_data_deadline_required')
+        now=time.monotonic()
+        if not now < execution_deadline <= now + XARRAY4493.lease_limit_seconds:
+            if execution_deadline <= now:
+                raise ValueError('xarray4493_data_deadline')
             raise ValueError('bounded_original_Xarray_deadline_required')
         if type(identity) is not RunIdentity:raise ValueError('Fixed Xarray run identity required')
         roots=tuple(_ordinary(p) for p in (baseline_root,generation_root,control_root,runtime_root,owner_root,materials_root))

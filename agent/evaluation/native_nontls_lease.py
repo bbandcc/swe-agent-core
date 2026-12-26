@@ -304,8 +304,9 @@ def lease_owner(directory,*,pins,timeout_seconds=300,execution_deadline=None):
     if type(timeout_seconds) not in (int,float) or not math.isfinite(timeout_seconds) or not 20<=timeout_seconds<=pins.lease_limit_seconds:
         raise ValueError(f'bounded_{pins.key}_deadline_required')
     if pins is XARRAY4493:
+        now=time.monotonic()
         if (type(execution_deadline) not in (int,float) or not math.isfinite(execution_deadline)
-                or not 0<execution_deadline-time.monotonic()<=pins.lease_limit_seconds):
+                or not now < execution_deadline <= now + pins.lease_limit_seconds):
             raise ValueError('original_xarray4493_deadline_required')
     elif execution_deadline is not None:
         raise ValueError('legacy_owner_deadline_not_configurable')

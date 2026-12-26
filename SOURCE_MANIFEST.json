@@ -1,7 +1,7 @@
 {
   "kind": "PUBLIC_CODE_SNAPSHOT",
-  "source_commit": "2667ace85247397365e83e1c3355015c70507816",
-  "public_parent": "89fd7c21e279f6b945c3b98b0fd8cbd59a37ca83",
+  "source_commit": "f188404ba11b0faf6bdbdf26a6aa63c3659b2894",
+  "public_parent": "07c7b3e297e1a49a23f5a4a48259df6fa1ff94a0",
   "source_files": {
     ".env.example": {
       "bytes": 1025,
@@ -324,8 +324,8 @@
       "sha256": "addac19805769bcd9467bd67e87680d92276374048f01d48a8821ff712de2c81"
     },
     "agent/evaluation/native_nontls_lease.py": {
-      "bytes": 19293,
-      "sha256": "3d8bb79ff77a55e5766514ff3a41299994164a725ccc5e8834242edc77e68718"
+      "bytes": 19318,
+      "sha256": "11f5b24903f9f78369547a5a3e09bd39eaa3040fede1026ad311c99af594baff"
     },
     "agent/evaluation/native_nontls_profile.py": {
       "bytes": 9374,
@@ -576,8 +576,8 @@
       "sha256": "452c37c43f5152d68584904ff41e0134a65815e6cf68cba100ecceeadcce05e8"
     },
     "agent/evaluation/native_xarray4493_runner.py": {
-      "bytes": 18354,
-      "sha256": "c4c953525c5486e070a619be719bf7544d553a81fb093036e3d81b6feb099fe5"
+      "bytes": 18619,
+      "sha256": "3ed4f328fcbc20bd861b1a916fff4f4ea90d3ee3dc1a85053112191b894ff1b7"
     },
     "agent/evaluation/pilot_control.py": {
       "bytes": 15544,
@@ -1320,16 +1320,16 @@
       "sha256": "b4e6f54ff1556abc3808571668627cc73a63301dada6efc719112055a66c0ee6"
     },
     "tests/evaluation/test_native_xarray4493_owner.py": {
-      "bytes": 4937,
-      "sha256": "a99de4384dfa5a6dce1927bd5d325b1eb6ce0ec4ca7fb1ba41c642607d06debf"
+      "bytes": 5171,
+      "sha256": "492322b975a4e0dc5e8ded35605e078ae11aea478d8e225627c20775d4e04c13"
     },
     "tests/evaluation/test_native_xarray4493_result.py": {
       "bytes": 17801,
       "sha256": "247cb7a52bef40189cac61d4c471cd803e1a5345ba888f1644d6624c09ddcc4f"
     },
     "tests/evaluation/test_native_xarray4493_runner.py": {
-      "bytes": 28266,
-      "sha256": "ed8d4b94f2eb70d5d4a177f159a95b96cdfa0ec6fb334ace832ca8d864cdc786"
+      "bytes": 30891,
+      "sha256": "6091f8355b28c8b7dc700684cf8ec3fc1cf48c7c12754621bed9ddb5adeaf47f"
     },
     "tests/evaluation/test_native_xarray4493_runner_identity.py": {
       "bytes": 1460,

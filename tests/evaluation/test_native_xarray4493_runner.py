@@ -1,6 +1,7 @@
 """Concrete Xarray runner refuses foreign identities before paths or execution."""
 import unittest
 import json
+import math
 from pathlib import Path
 import time
 import tempfile
@@ -119,6 +120,42 @@ class XarrayRunnerTests(unittest.TestCase):
         self.assertFalse(case.runner.bind_attempt(case.attempt('baseline')))
         self.assertFalse(case.runner.bind_attempt(case.attempt('post')))
         self.assertFalse(case.runner.bind_attempt(case.attempt('post',repair_attempt=1)))
+
+    def test_same_tick_deadline_bounds_with_synthetic_owner(self):
+        from dataclasses import asdict, replace
+        from agent.evaluation.native_xarray4493 import profile
+        from agent.evaluation.native_xarray4493.container import lease_owner
+        from agent.evaluation.native_xarray4493_runner import NativeXarray4493Runner
+        from agent.evaluation.repository_observer import tree_fingerprint
+        from agent.runtime import RunIdentity, WorkspaceIdentity
+        from tests.evaluation.test_native_r6_profiles import _make_package_repo, _synthetic_task_and_logs
+
+        now=900.046
+        end=now+1800
+        task,test_patch,*_=_synthetic_task_and_logs('xarray4094')
+        task=replace(task,instance_id=profile.TASK,base_commit=profile.BASE)
+        root=Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        baseline,generation=root/'baseline',root/'generation'
+        _make_package_repo(baseline,'xarray')
+        shutil.copytree(baseline,generation)
+        identity=RunIdentity('xarray-unit-run','xarray-unit-thread',task.instance_id,WorkspaceIdentity.from_root(generation))
+        self.enterContext(patch.multiple(profile,SPEC=profile.sha(profile.encoded(asdict(task))),
+            BASELINE=tree_fingerprint(baseline),TEST_PATCH=profile.sha(test_patch),MATERIAL_MANIFEST=profile.sha(b'manifest')))
+        self.enterContext(patch('time.monotonic',return_value=now))
+        self.enterContext(patch('subprocess.Popen',side_effect=ForbiddenRPC()))
+        lease=self.enterContext(lease_owner(root/'owner',execution_deadline=end))
+        args=dict(baseline_root=baseline,generation_root=generation,control_root=root/'control',
+                  runtime_root=root/'runtime',materials_root=root/'materials',material_manifest=b'manifest',
+                  test_patch=test_patch,lease=lease,owner_root=root/'owner')
+        invalid='finite_xarray4493_data_deadline_required'
+        for deadline,reason in ((None,invalid),(True,invalid),(math.inf,invalid),(math.nan,invalid),
+                                (now-1,'xarray4493_data_deadline'),(now,'xarray4493_data_deadline'),
+                                (math.nextafter(end,math.inf),'bounded_original_Xarray_deadline_required')):
+            with self.subTest(deadline=deadline),self.assertRaisesRegex(ValueError,reason):
+                NativeXarray4493Runner(task,identity,execution_deadline=deadline,**args)
+        runner=NativeXarray4493Runner(task,identity,execution_deadline=end,**args)
+        self.assertTrue(runner.permits(runner.spec,generation))
+        self.assertEqual(lease['deadline'],end)
 
     def test_invalid_original_deadline_refuses_before_paths(self):
         from agent.evaluation.native_xarray4493_runner import NativeXarray4493Runner

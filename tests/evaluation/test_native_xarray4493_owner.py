@@ -1,4 +1,5 @@
 """Closed Xarray lease authority: original execution deadline never renews."""
+import math
 from pathlib import Path
 import tempfile
 import time
@@ -9,9 +10,10 @@ from agent.evaluation import native_nontls_lease
 
 class Xarray4493OwnerTests(unittest.TestCase):
     def test_only_new_xarray_owner_accepts_the_fixed_1800_second_horizon(self):
-        with tempfile.TemporaryDirectory() as t,patch.object(native_nontls_lease,'command',
-                side_effect=AssertionError('No RPC for an empty owner')):
-            end=time.monotonic()+1200
+        now=900.046  # Subtracting this tick from now+1800 rounds above 1800.
+        with tempfile.TemporaryDirectory() as t,patch('time.monotonic',return_value=now),patch.object(
+                native_nontls_lease,'command',side_effect=AssertionError('No RPC for an empty owner')):
+            end=now+1800
             with native_nontls_lease.lease_owner(Path(t)/'owner',pins=XARRAY4493,
                     timeout_seconds=1800,execution_deadline=end) as lease:
                 self.assertEqual(lease['deadline'],end)
@@ -56,9 +58,10 @@ class Xarray4493OwnerTests(unittest.TestCase):
             self.assertFalse(report['restart_permitted'])
 
     def test_xarray_missing_expired_and_unbounded_deadline_refuse_before_mkdir(self):
-        with patch.object(Path,'mkdir',side_effect=AssertionError('no write')):
-            for end in (None,True,float('inf'),time.monotonic()-1):
-                with self.subTest(end=end),self.assertRaises(ValueError):
+        now=900.046
+        with patch('time.monotonic',return_value=now),patch.object(Path,'mkdir',side_effect=AssertionError('no write')):
+            for end in (None,True,math.inf,math.nan,now-1,now,math.nextafter(now+1800,math.inf)):
+                with self.subTest(end=end),self.assertRaisesRegex(ValueError,'original_xarray4493_deadline_required'):
                     with native_nontls_lease.lease_owner('unused',pins=XARRAY4493,execution_deadline=end):pass
 
     def test_old_profiles_keep_original_resource_and_deadline_defaults(self):
@@ -69,7 +72,6 @@ class Xarray4493OwnerTests(unittest.TestCase):
         self.assertEqual(XARRAY4493.memory_bytes,1073741824)
         self.assertEqual(XARRAY4493.tmpfs_spec,'/work:noexec,nosuid,nodev,size=256m,uid=65534,gid=65534,mode=700')
     def test_original_deadline_is_preserved_without_float_roundtrip(self):
-        import math
         end=math.nextafter(float(2**20),0.0)
         with tempfile.TemporaryDirectory() as t,patch('time.monotonic',return_value=end-120):
             with native_nontls_lease.lease_owner(Path(t)/'owner',pins=XARRAY4493,execution_deadline=end) as lease:
