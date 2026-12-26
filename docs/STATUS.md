@@ -1,6 +1,22 @@
 # 支持范围与验证状态
 
-## 当前有效状态（2026-12-25，双平台 CI `51744458719` 与 R8 `c222d8b` `C0` / `C3` 双档对照实证收口，基线 `c222d8b`）
+## 当前有效状态（2026-12-25，双平台 CI `51778143262` 与 R8 `34fa73d` `main16` `C0` 16 题主评测实证归档，基线 `34fa73d`）
+
+- **双平台托管 CI 已验证（`34fa73d`／公开快照 `1523ccb`）**：扩展 16 槽冻结分批主评测入口、跨批止损账本与 `main16` 13 通用执行器（含带 `pandas_root` `/trusted-pandas` 投影校验的 `XARRAY4094`）+ 3 专用具体执行器（`FLASK5063`、`SYMPY14308`、`XARRAY4493`；全 20 题共 13 通用 + 7 专用）的私仓提交 `34fa73ddab4820d0ae1ae49a6ec5e79751945e4b`（Wave 7D 本地门禁 `unittest` / `pytest` 双套件各 `1,316/1,316` 通过）对应的脱敏公开快照 [`1523ccb`](https://github.com/bbandcc/swe-agent-core/commit/1523ccb30c70f68adcfbff5d46633555b276be16)（父提交 `6020a8c`，Wave 7E 公开快照发布记录共 418 文件）已通过 GitHub Actions `ubuntu-latest` + `windows-latest` 双平台托管 CI [`51778143262`](https://github.com/bbandcc/swe-agent-core/actions/runs/51778143262)（双端 `success`，`ubuntu-latest` job `160071055356`、`windows-latest` job `160071055096`，经 `orca_github_app_webhook_verified` 认证，回执归档于 `research/continuation_20261225/ci-51778143262/PUBLIC_PUSH_RECEIPT.json` 及 `ci-receipt-34fa73d-jobs.json`；CI 回执仅记录 CI 结果与提交绑定，不含全量测试明细日志与文件清单）。
+- **R8 `34fa73d` `main16` `C0` 16 题分批主评测实证（独立分母 `1/16`，不混历史槽与阶段 A 小样）**：按 2026-12-25 官方峰值价 `0.04 / 2 / 8` CNY/1M tokens，在专项批准跨批总上限 **`¥2.40`**（每批 `--budget-cny 0.80`、单题上限 `¥0.20` 或 `20` 请求）内，使用 `deepseek-v4-flash`（`thinking="disabled"`、`max_output_tokens=2048`、R7a–R7d 全关的 R8 默认 `C0`，`semantic_config_digest=948b5b80...b4b5`，区别于通用夹具默认摘要 `a46a98fd...c2ba`）在干净 `34fa73d` 上顺序跑完 `B1`–`B4` 全部 16 个槽：
+  - **四批与整批核心结果**：`4/4` 批全部 `COMPLETED`（`16/16` 完成、**`resolved=1/16 = 6.25%`**、`207` 次 API 请求、`usage_coverage=1.0`、输入 `499,233` / 输出 `36,306` tokens、峰值保守总费用 **`¥1.288914`**、批准 `¥2.40` 跨批余 **`¥1.111086`**、`held_microcny=0`、`unknown=false`、**`13/16` 完成 `checked_sha256 == final_sha256` 字节审计比对（`B3.2`/`B3.4`/`B4.3` 的 `checked_sha256` 为空）、`16/16 CLEANED/owner_sealed` 清理封口**、32 行 `main16-slots.jsonl` `16` 对 `CLAIMED`/`FINISHED` 完整闭合；官方余额快照由 `B1` 前 `¥2.57` 至 `B4` 后 `¥2.14`，首尾净观测降 `¥0.43`、四批批内差之和 `¥0.36`、批间余额观测差合计 `¥0.07`；postflight 仅含前后余额快照，具体原因未从官方计费明细核实，非供应商账单）。分批明细：`B1` `0/4`（`40` reqs，`97,461 / 6,734` tokens，`¥0.248794`，余额 `¥2.57→¥2.51`）；`B2` **`1/4`**（`45` reqs，`105,028 / 7,181` tokens，`¥0.267504`，余额 `¥2.50→¥2.43`；其中 **`astropy__astropy-6938` 端到端解出**，`7` 请求、`12,725 / 1,036` tokens、`¥0.033738`、S1 `["first"]` 修改 `astropy/io/fits/fitsrec.py`、`2/2` F2P `FAILED→PASSED` + `11/11` P2P `PASSED`、`accepted=true`、`audited=true`）；`B3` `0/4`（`56` reqs，`133,618 / 12,006` tokens，`¥0.363284`，余额 `¥2.40→¥2.30`）；`B4` `0/4`（`66` reqs，`163,126 / 10,385` tokens，`¥0.409332`，余额 `¥2.27→¥2.14`）。
+  - **15 道未解题客观分布（单次实测观测，不做超出数据的因果或显著性断言）**：原子编辑总计 `first: 11 / rejected: 13`（首击率 `45.83%`）；15 道未解题中，`8` 题在 Developer 编辑阶段被拒收或净零 `NOOP` 未落盘（`5` 题 `invalid_model_response` 块解析拒收 + `1` 题 `MATCH_AMBIGUOUS` + `1` 题 `MATCH_NOT_FOUND` + `1` 题单步 `NOOP`，后置 P2P 均 `100%` 全过）、`3` 题补丁落盘且后置 P2P `100%` 全过零回归但 F2P 仍失败（`pylint-7228`、`matplotlib-23913`、`django-13768`）、`2` 题落盘后置验证判 `EVIDENCE_INSUFFICIENT` / `native_verification_error` 零误收（机制各异：`django-15252` 后置验证用例结果缺失/不完整、`2` F2P 与 `34` P2P 均 `NOT_RUN`；`sympy-18835` 后置 `test_uniq` 仍抛未准入 `ERROR`）、`1` 题落盘引发 `2` 项 P2P 回归被 S2 精确拦截触发 `repairs=1` 并在用满 20 请求后下一步被本地 `COMBINED_INPUT_LIMIT` 零费预拒（`flask-5063`，`reason="model_request_rejected"`）、`1` 题在多文件编辑阶段触达 `20` 请求上限熔断（`sympy-14308`，`reason="model_request_limit_exceeded"`）。
+  - **严格分母隔离与 R7 开关裁决**：本 `34fa73d` `main16` `C0` 16 题主评测（`1/16`）与原 4 元冻结账本历史 4 槽（`requests-3362` / `flask-4045` / `pytest-9359` / `seaborn-3010`，跑在早期 4 个旧提交，原账本 `.research-cache/native-unhinted20-four-cny-v1/batch.jsonl` SHA-256 `5d409781e5f73b905e5603c39a8e90fd32758c550e3b5264ad865160183df080` 未动）及前序阶段 A 固定 4 题小样各轮次（`ae5aca8`、`a74a82e`、`6f3dcff` `1/4`、`c222d8b` `C0`/`C3`）全部独立单列、永不混用分母；结合 `ae5aca8` 五档与 `c222d8b` `C0`/`C3` 消融证据，**R7a–R7d 继续保持默认关闭（`OFF`）**。逐题明细与架构复盘见 [原生研究边界](NATIVE_RESEARCH.md) 与 [架构与不变量](ARCHITECTURE.md)，完整逐题实证见本地归档 `research/continuation_20261225/R8_MAIN16_34FA73D_REPORT.md`。
+
+| 批次 | 状态 | 完成 / 解决 | 请求数 (`usage=1.0`) | 峰值保守费用 (CNY) | S1 编辑 (`first / rejected`) | F2P / P2P (`通过/总数`) | 余额快照 (`前→后`) | 清理与封口 |
+| :--- | :--- | ---: | ---: | ---: | :--- | :--- | :--- | :--- |
+| **`B1`** | `COMPLETED` | `4/4` / `0/4` | `40` | `0.248794` | `1 / 3` (`25.00%`) | `0/6` · `259/259` | `¥2.57 → ¥2.51` | `4/4 CLEANED/owner_sealed` |
+| **`B2`** | `COMPLETED` | `4/4` / **`1/4`** | `45` | `0.267504` | `2 / 3` (`40.00%`) | `2/6` · `372/372` | `¥2.50 → ¥2.43` | `4/4 CLEANED/owner_sealed` |
+| **`B3`** | `COMPLETED` | `4/4` / `0/4` | `56` | `0.363284` | `4 / 3` (`57.14%`) | `0/5` · `881/956` | `¥2.40 → ¥2.30` | `4/4 CLEANED/owner_sealed` |
+| **`B4`** | `COMPLETED` | `4/4` / `0/4` | `66` | `0.409332` | `4 / 4` (`50.00%`) | `0/6` · `1,760/1,875` | `¥2.27 → ¥2.14` | `4/4 CLEANED/owner_sealed` |
+| **总计** | **`4/4 COMPLETED`** | **`16/16` / `1/16`** | **`207`** | **`1.288914`** | **`11 / 13` (`45.83%`)** | **`2/23` · `3,272/3,462`** | **`¥2.57 → ¥2.14` (`-¥0.43`)** | **`16/16 CLEANED/owner_sealed`** |
+
+## 历史快照（2026-12-25，双平台 CI `51744458719` 与 R8 `c222d8b` `C0` / `C3` 双档对照实证收口，基线 `c222d8b`）
 
 - **双平台托管 CI 已验证（`c222d8b`／公开快照 `6020a8c`）**：落地 3 项定向离线提效（按行号与符号精准读段、`MATCH_AMBIGUOUS` 消歧上下文、`NOOP` 有界重试与非空诊断）的私仓提交 `c222d8b6e783e2a6a97643a605aa17172547e367`（本地双套件 `1,304/1,304` 通过 + 独立高配复审 `GO`）对应的脱敏公开快照 [`6020a8c`](https://github.com/bbandcc/swe-agent-core/commit/6020a8c4e7a68860783b6e41151319e583b3c96c)（父提交 `cc59956`，418 文件）已通过 GitHub Actions `ubuntu-latest` + `windows-latest` 双平台托管 CI [`51744458719`](https://github.com/bbandcc/swe-agent-core/actions/runs/51744458719)（双端 `success`，jobs `159962738598` / `159962738939`，经 `orca_github_app_webhook_verified` 认证，回执归档于 `research/continuation_20261225/ci-51744458719/PUBLIC_PUSH_RECEIPT.json`）。
 - **R8 `c222d8b` 固定 4 题 `C0` / `C3` 双档对照实证与收口裁决（独立归档，不混分母）**：按 2026-12-25 官方峰值价 `0.04 / 2 / 8` CNY/1M tokens 在专项批准 **`¥1.20` 硬上限**（每档 `--budget-cny 0.60`，预检 `ready_for_r8_gates=true`、`real_model_requests=0`、`issues=[]`）内，使用 `deepseek-v4-flash`（`thinking="disabled"`）依次在干净 `c222d8b` 上实跑固定 4 题 `C0` 与 `C3`（唯一变化 `local_retry_limit: 0 → 2`）：
@@ -32,7 +48,7 @@
   - **最新双平台托管 CI（`ae5aca8`／公开快照 `e263146`）**：脱敏公开快照 [`e263146`](https://github.com/bbandcc/swe-agent-core/commit/e2631460b2a759e6c4c58cefa2aab20f2db3358d)（418 文件，416 源码 blob 与 `ae5aca8` 逐字节一致）已通过 GitHub Actions 双平台托管 CI [`51321975911`](https://github.com/bbandcc/swe-agent-core/actions/runs/51321975911)（`ubuntu-latest` job `158547207399` `8m 38s`、`windows-latest` job `158547207783` `16m 58s` 双通过，0 失败）；其前序含 R8 派发器的快照 [`3eef499`](https://github.com/bbandcc/swe-agent-core/commit/3eef499fe294fae67cee0ad16616e5a618c9d11d)（对应 `e2871f3`）亦通过双平台 CI [`51296350101`](https://github.com/bbandcc/swe-agent-core/actions/runs/51296350101)（`16m 47s`，0 失败）。`51007684212` 双平台原始日志已按原始字节归档并禁止 Git 换行转换（`e2871f3`）。
   - **本地 Linux Docker 累计 20/20 原图闭环**：此前 7 个具体执行器已有闭环记录；R6.3 全部 **13/13 题**已在本地 Docker Desktop `29.8.2 linux/x86_64` 完成零模型费用生产图闭环（`completed / improved / CLEANED(owner_sealed) / sqlite_seal_matches=true / bindings_count=2`，完整记录见本地私有归档 `research/continuation_20261215/R6_REAL_DOCKER_CLOSURE_REPORT.json`）。
   - **R8 阶段 A 真实模型五档对照实跑（2026-12-23，独立小样分母，¥2.00 总硬上限）**：使用 `deepseek-v4-flash`（`thinking="disabled"`、`max_output_tokens=2048`、`TRIAL_LIMIT_MICROCNY=200000`、`RESERVE_MICROCNY=114688`）在 4 题固定面板（`sphinx-8435`、`sklearn-13142`、`pylint-7228`、`astropy-14995`）完成实跑。首轮 `e2871f3` `C0` 在第 1 题（`¥0.089410`，15 请求，`first_hit_rate=1.0`，`CLEANED/owner_sealed`）暴露整档误中止缺陷后即时停跑并保留原件；修复提交 `ae5aca8` 过 CI 后以每档 `--budget-cny 0.38` 跑完 `C0`–`C4` 全部 **20/20 题**（全部 `COMPLETED`、`usage_coverage=1.0`、`held_microcny=0`、`0` 基建故障、`0` 误判、`20/20 CLEANED/owner_sealed`）：`C0` `¥0.211102`（31 req）、`C1` `¥0.266072`（40 req）、`C2` `¥0.270636`（39 req）、`C3` `¥0.270428`（41 req）、`C4` `¥0.270872`（40 req），五档 `resolved` 均为 **`0/4`**。含首轮截断 `C0` 共 21 题、206 请求，累计峰值保守估算 **`¥1.378520`**（严守 `<= ¥2.00`，余 `¥0.621480`，非供应商扣款账单）。按实证决策**保持 R7a–R7d 默认关闭**；完整脱敏摘要与复盘见本地私有归档 `research/continuation_20261223/R8_STAGE_A_REPORT.md` 与 `research/continuation_20261223/stage-a-ablation/STAGE_A_SUMMARY.json`。
-- **仍待实验 / 未完成**：① 离线修复本次实测暴露的两大核心瓶颈：单题有效可花额度仅 `¥0.085312`（12/20 题触发 `model_request_limit_exceeded` 提前熔断、未达 post 或 `C4` 修复）与结构化输出失败（5/20 题在 4–6 请求即触发 `model_output_invalid`）；② 原 4 元 20 题账本维持 4 槽已占（仅 3 题实际模型调用/19 请求/0 解决、峰值保守估算 0.098730 元，SHA-256 `5d409781...` 未变）、16 槽未用，在解决上述两项根因前不开启阶段 B 16 槽派发；③ 独立 Windows 实验室隔离安全恢复继续后置，不阻塞 Linux 主线。
+- **仍待实验 / 未完成**：① 离线修复本次实测暴露的两大核心瓶颈：固定全额预留下，下次请求准入前的已结算触发阈值仅 `¥0.085312`（即累计已结算超过该阈值、剩余余额 `< RESERVE_MICROCNY ¥0.114688` 时拒发下一请求，并非单题硬花费上限，实际如 `ae5aca8` `sklearn` 已结算至 `¥0.088026` 后熔断；12/20 题触发 `model_request_limit_exceeded` 提前熔断、未达 post 或 `C4` 修复）与结构化输出失败（5/20 题在 4–6 请求即触发 `model_output_invalid`）；② 原 4 元 20 题账本维持 4 槽已占（仅 3 题实际模型调用/19 请求/0 解决、峰值保守估算 0.098730 元，SHA-256 `5d409781...` 未变）、16 槽未用，在解决上述两项根因前不开启阶段 B 16 槽派发；③ 独立 Windows 实验室隔离安全恢复继续后置，不阻塞 Linux 主线。
 
 ## 历史快照（2026-12-22，R6 20/20 声明式收口 + R7a–R7d 离线合入，基线 `f66c51a` / `7c7bcf8`）
 
@@ -115,15 +131,16 @@ Pytest9359原生候选、持久容器／期限、具体runner、原图／SQLite�
 
 ```text
 uv sync --locked
+uv run --locked python -m scripts.demo_s1_editor
 uv run --locked python -m tests.test_s5d2_ci_contract --suite unittest
 uv run --locked python -m tests.test_s5d2_ci_contract --suite pytest
 uv run --locked python -m compileall -q agent tests
 ```
 
-支持选择保留历史测试源码，但不执行已撤回的Windows任务通道。平台或能力skip必须单列。没有检查的编辑为UNVERIFIED，可信fixture执行不是沙箱。源码pilot CLI需要源码中的锁文件、任务和身份，不是wheel中的console入口。
+支持选择（`177` 项显式目标，Wave 7D 本地门禁双套件各 `1,316/1,316`）保留历史测试源码，但不执行已撤回的Windows任务通道。平台或能力skip必须单列。没有检查的编辑为UNVERIFIED，可信fixture执行不是沙箱。源码pilot CLI需要源码中的锁文件、任务和身份，不是wheel中的console入口。
 
 ## 未承诺范围
 
-旧Windows AppContainer安全恢复、88包环境、旧C3、20题/holdout/SWE-bench、trial恢复、repo map/缓存/摘要/角色实验继续延期。单题或小任务集不能证明一般收益；本地测试不能当托管CI或发行证据。
+旧Windows AppContainer安全恢复（A3 hardlink/DACL 缺陷）、88包环境、独立大规模 holdout / 通用 SWE-bench 泛化证明、整 trial 跨进程恢复、repo map/缓存/摘要/角色实验继续延期。`main16`（`1/16`）与 Stage A（`6f3dcff` `1/4`）均属固定基线单次描述性观测，不证明一般收益或统计显著性；本地测试不能当托管CI或发行证据。
 
-公开CI快照只包含运行代码、测试、必要静态审计工具及整理后的说明。原dirty候选、原始oracle诊断、凭据、私有运行目录与历史投入材料保留本机，禁止随Git分支历史意外发布。
+公开CI快照只包含白名单内的运行代码、测试、必要静态审计工具及整理后的说明。原dirty候选、原始oracle诊断、凭据、私有运行目录与历史投入材料保留本机，禁止随Git分支历史意外发布。

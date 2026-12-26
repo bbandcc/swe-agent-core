@@ -1,7 +1,7 @@
 {
   "kind": "PUBLIC_CODE_SNAPSHOT",
-  "source_commit": "34fa73ddab4820d0ae1ae49a6ec5e79751945e4b",
-  "public_parent": "6020a8c4e7a68860783b6e41151319e583b3c96c",
+  "source_commit": "c0762c8dc57b75cf96b0b1b0173d372f5cd362a4",
+  "public_parent": "1523ccb30c70f68adcfbff5d46633555b276be16",
   "source_files": {
     ".env.example": {
       "bytes": 1025,
@@ -44,8 +44,8 @@
       "sha256": "58366a44cbb1a770a6b11eda2470cb3c5094fcca8a4eecfe996098bcf6d856d2"
     },
     "README.md": {
-      "bytes": 22439,
-      "sha256": "ebb1feeaaa0d09a53849f94fc3532442b509da3f842f181a338ccaeee4396407"
+      "bytes": 31167,
+      "sha256": "2bb31d53542ce8cd2045f67546fa6beed9959955a749bb13aae149fb5c04b81d"
     },
     "UPSTREAM.md": {
       "bytes": 646,
@@ -908,24 +908,24 @@
       "sha256": "a443621f61e039cc9257fb617f84d9a8a4520d05835368ee50587c4e188d84d8"
     },
     "docs/ARCHITECTURE.md": {
-      "bytes": 13107,
-      "sha256": "5eec72c76b5ddb30592cab83e69e31eaf52d8738156c60a700b28b88ea978b01"
+      "bytes": 19776,
+      "sha256": "2937fe6d677c0edf2ccb759ee0ac542acd4b32ae9db64f3f446b3f0bbb0d041c"
     },
     "docs/EXPANSION.md": {
       "bytes": 3807,
       "sha256": "91c70c4800e832b23de1796934dd39080fa2815a7bd5242adb20999338a2b166"
     },
     "docs/NATIVE_RESEARCH.md": {
-      "bytes": 7075,
-      "sha256": "949cab4d54618eadad5622def606e093901938f2b62e696aa448291d197f50e1"
+      "bytes": 14417,
+      "sha256": "f06150edd0ec2708423fda99639891e83787841ad21ea8693a9ec0aee671a86a"
     },
     "docs/ORCA_HANDOFF.md": {
       "bytes": 5990,
       "sha256": "fc46e27bf9a43cc04bc129db0350307c3be760aa8a1c94c5fd41b3425ac7ffc5"
     },
     "docs/STATUS.md": {
-      "bytes": 27976,
-      "sha256": "a27d65b9c4df83577a3552b6ba8fe37648a287fd457b43ab6d38af098d163f9e"
+      "bytes": 35145,
+      "sha256": "d09703bea4fb1dcec06178d9693df3a0655ce3f93b1b135eaab7fc3a58d9d470"
     },
     "docs/SWEBENCH.md": {
       "bytes": 5028,
