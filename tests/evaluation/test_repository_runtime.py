@@ -10,6 +10,54 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 
 class RepositoryRuntimeTests(unittest.TestCase):
+    def test_bounded_feedback(self):
+        cases = [{"case_id": "界" * 4096, "status": "failed"}] + [
+            {"case_id": f"c{i:04}", "status": "failed"} for i in range(1000)]
+        feedback = dict(attempt=1, status="regression", baseline_results=[],
+                        post_results=[dict(cases=cases, argv=["private"])])
+        with tempfile.TemporaryDirectory() as directory:
+            runtime, sent, _ = self.sdk_runtime(directory, reply="ok")
+            values = dict(task="edit", file_path="a.py", research=[], file_content="x",
+                          additional_context="", verification_feedback=feedback)
+            call = runtime.developer.propose_existing_file_edit
+            self.assertIsNone(call(values).error_code)
+            prompt = "".join(m["content"] for m in sent[0]["messages"])
+            raw = prompt.split("those fields.")[1].split("## Task")[0].strip()
+            view = json.loads(raw)
+            self.assertLessEqual(len(json.dumps(raw, ensure_ascii=False).encode()), 1024)
+            self.assertTrue(view["truncated"])
+            self.assertEqual(view["post"]["failed"], 1001)
+            self.assertIn("c0000", raw)
+            self.assertNotIn("private", raw)
+            self.assertIn("COMBINED_INPUT_LIMIT", call(dict(values, task="x"*9000)).error)
+
+    def test_native_feedback_sizes_and_changed_cases(self):
+        def size(value):
+            return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())
+
+        for total, count in ((9627, 57), (15413, 100)):
+            cases = [{"case_id": f"test_observer::test_case[c{i:04}]", "status": "pass"}
+                     for i in range(count)]
+            post = [*cases[:-1], dict(cases[-1], status="fail")]
+            feedback = dict(attempt=1, status="regression", baseline_results=[dict(cases=cases)],
+                            post_results=[dict(cases=post, stdout="")])
+            feedback["post_results"][0]["stdout"] = "x" * (total - size(feedback))
+            with tempfile.TemporaryDirectory() as directory:
+                runtime, sent, _ = self.sdk_runtime(directory, reply="ok")
+                result = runtime.developer.propose_existing_file_edit(dict(
+                    task="edit", file_path="a.py", research=[], file_content="x",
+                    additional_context="", verification_feedback=feedback))
+                self.assertIsNone(result.error_code)
+                prompt = "".join(m["content"] for m in sent[0]["messages"])
+                raw = prompt.split("those fields.")[1].split("## Task")[0].strip()
+                self.assertEqual(size(feedback), total)
+                self.assertLessEqual(size(raw), 1024)
+                self.assertLessEqual(12114 - 9627 + size(raw), 3511)
+                view = json.loads(raw)
+                self.assertEqual(view["case_ids"], [f"c{count-1:04}"])
+                self.assertEqual(view["baseline"]["passed"], count)
+                self.assertEqual(view["post"]["failed"], 1)
+
     def test_default_r8_config_preserves_c0_v7_digest(self):
         from agent.config import ModelSettings
         from agent.runtime import RunConfig, semantic_config_digest

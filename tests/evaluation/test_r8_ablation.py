@@ -21,6 +21,24 @@ class MetricsTests(unittest.TestCase):
             seconds={"verify": 1.5},
         )
 
+    def test_missing_edit_finish_reason_stays_unknown(self):
+        row = replace(self.ok, requests=(
+            Request(20, 3, Decimal("0.01"), "research", "stop"),
+            Request(40, 5, Decimal("0.02"), "edit"),
+        ))
+        report = summarize([row])
+        self.assertEqual(report["stage_usage"]["research"]["finish_reasons"], {"stop": 1})
+        self.assertEqual(report["stage_usage"]["edit"]["finish_reasons"], {})
+        self.assertIsNone(report["trials"][0]["requests"][-1]["finish_reason"])
+
+    def test_uncollected_edit_breakdown_stays_unknown(self):
+        unknown = replace(self.ok, edits=("rejected",))
+        empty = replace(self.ok, task="b", edits=(), edit_breakdown={})
+        self.assertEqual(summarize([empty])["edit_breakdown"]["match_rejected"], 0)
+        report = summarize([unknown, empty])
+        self.assertIsNone(report["edit_breakdown"])
+        self.assertIsNone(report["trials"][0]["edit_breakdown"])
+
     def test_counts_include_failed_and_unknown_requests_without_inventing_cost(self):
         failed = replace(self.ok, task="b", accepted=False, repairs=1, edits=("retry_failed",),
                          requests=(Request(None, None, None), Request(2, 1, Decimal("0.002"))))
@@ -89,6 +107,28 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(report["api_requests"], 0)
         json.dumps(report, allow_nan=False)
         return report
+
+    def test_format_arm_has_separate_identity(self):
+        base = self.run_cli("--dry-run")
+        retry = self.run_cli("--dry-run", "--arm", "C5")
+        self.assertNotEqual(base["semantic_config_digest"], retry["semantic_config_digest"])
+        self.assertEqual(retry["policy"]["local_retry_limit"], 0)
+
+    def test_fake_format_arm_reports_policy_and_match_rejection(self):
+        base, retry = (self.run_cli("--fake-model", "--arm", arm) for arm in ("C0", "C5"))
+        self.assertNotIn("format_retry_limit", base["policy"])
+        self.assertEqual(retry["policy"], {**base["policy"], "format_retry_limit": 1})
+        for report in (base, retry):
+            self.assertEqual(report["edits"], {"first": 1, "rejected": 1})
+            self.assertEqual(report["edit_breakdown"], {
+                "noop": 0, "invalid_model_response": 0, "match_rejected": 1,
+                "other_rejected": 0, "match_not_found": 1,
+            })
+            rejected, applied = report["trials"]
+            self.assertEqual(rejected["edits"], ("rejected",))
+            self.assertEqual(rejected["edit_breakdown"], {"match_rejected": 1, "match_not_found": 1})
+            self.assertEqual(applied["edits"], ("first",))
+            self.assertEqual(applied["edit_breakdown"], {})
 
     def test_single_variable_matrix_and_stable_default(self):
         plans = [self.run_cli("--dry-run", "--arm", f"C{i}") for i in range(5)]

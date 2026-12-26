@@ -23,11 +23,12 @@ class SemanticConfigDigestTests(RunConfigTestCase):
             self.assertEqual(semantic_config_digest(config),
                              "a46a98fdac455c473936eeef26b1b5bf44b5873a37256042833f26f071f4c2ba")
             for field, invalid in (("last_n_observations", (True, -1, 1.5, "1")),
+                                   ("format_retry_limit", (True, False, -1, 2, 1.0, None)),
                                    ("local_retry_limit", (True, -1, 3, 1.5, None))):
                 for value in invalid:
                     with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                         replace(config, **{field: value})
-            variants = [config, *(replace(config, last_n_observations=n) for n in (0, 1, 2)),
+            variants = [config, replace(config, format_retry_limit=1), *(replace(config, last_n_observations=n) for n in (0, 1, 2)),
                         *(replace(config, local_retry_limit=n) for n in (1, 2)),
                         *(replace(config, research_round_limit=n) for n in range(1, 5)),
                         replace(config, repair_policy=RepairPolicy.BOUNDED_F2P_FEEDBACK)]
@@ -63,6 +64,8 @@ class SemanticConfigDigestTests(RunConfigTestCase):
                 (replace(a, last_n_observations=1), d),
                 (a, replace(d, last_n_observations=1)),
                 (replace(a, research_round_limit=2), d),
+                (a, replace(d, format_retry_limit=1)),
+                (a, replace(d, format_retry_limit=True)),
                 (a, replace(d, local_retry_limit=2)),
                 (a, replace(d, local_retry_limit=True)),
                 (a, replace(d, max_research_turns=None)),

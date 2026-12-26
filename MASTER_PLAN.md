@@ -1,6 +1,6 @@
-# SWE Agent 长期总优化方案（MASTER PLAN v3.0）
+# SWE Agent 长期总优化方案（MASTER PLAN v3.1）
 
-版本：3.0（2026-12-14）。本文件只维护**总目标、架构不变量、外部开源调研借鉴、分阶段优化路线（R5–R8）与验收/止损原则**；日常动态进度与逐题证据归属 私有工作记录与研究归档，公开摘要见 [验证状态](docs/STATUS.md)，不再在本文件顶部堆砌日志快照。
+版本：3.1（2026-12-26）。本文件只维护**总目标、架构不变量、外部开源调研借鉴、分阶段优化路线（R5–R9）与验收/止损原则**；日常动态进度与逐题证据归属 私有工作记录与研究归档，公开摘要见 [验证状态](docs/STATUS.md)，不再在本文件顶部堆砌日志快照。
 
 原 v2.9 全文（含 2026-11-12 至 2026-12-02 历史快照及 G1–G5 / B1–B8 / E1–E2 历史治理条款）逐字节保存在私有归档 `MASTER_v2_9_20261202.md`；更早原件见 `MASTER_v1.md`、`MASTER_v2_3.md` 与 `ROOT_CAUSE_AND_PLAN.md`。历史失败、UNKNOWN 与原预算账本永久保留，不追溯改写。
 
@@ -10,7 +10,7 @@
 
 **终极目标**：基于 `langtalks/swe-agent`（上游固定提交 `5946af4f57cba03761015837ad5f87ef5c8d99e9`，见 [UPSTREAM.md](UPSTREAM.md)），保留 **LangGraph + Architect → Developer** 基本分工，建设一个**可用于 Agent 开发求职展示、架构精简、能可靠修改代码、并用确定性执行证据闭环验证结果**的 Coding Agent 与 Harness 工程项目。
 
-### 三类结论严格分列（截至 `6d88e43`）
+### 历史基线（三类结论截至 `6d88e43`）
 
 | 类别 | 当前客观基线 |
 | :--- | :--- |
@@ -20,7 +20,7 @@
 
 ---
 
-## 2. 现有方案与代码的核心病灶诊断（v2.9 → v3.0 修订动因）
+## 2. 历史方案与代码的核心病灶诊断（v2.9 → v3.0 修订动因）
 
 复核截至 2026-12-14 的源码（`agent/` 共 191 文件 / 35,257 行）与 v2.9 计划，确认五项必须纠偏的结构性问题：
 
@@ -56,16 +56,22 @@
 
 ---
 
-## 5. 新阶段路线（R5–R8，均明确标注 Windows 依赖关系）
+## 5. R5–R8 完成基线与 R9 计划
 
-> 历史阶段 **R0–R4** 已完成交付（详见私有归档 `MASTER_v2_9_20261202.md` §4）。后续开发按 **R5 → R6 → R7 → R8** 小步纵向切片推进；**R5–R7 及 R8 的 Linux 评测均无需等待 Windows 安装。**
+R0–R4 已归档。以下进展更新第 1、2 节历史快照，证据见 [验证状态](docs/STATUS.md)。
 
-| 阶段 | 核心交付 | 依赖外部条件 | 可执行验收与停止条件 |
-| :--- | :--- | :--- | :--- |
-| **R5：缺口修复、去硬编码与文档对齐** | ① 为 `native_flask5063`、`native_sympy14308` 补齐 `tests/evaluation/` 正式单测并纳入 `SUPPORTED_TARGETS`，同时补入 `test_native_xarray4493_archive` 与 `test_windows_env_compat`；② 消除 `agent/graph.py` 与 `NativeAdmission.finalize_resources` 对 `xarray4493` 的硬编码，支持通用封闭 profile 终态资源封口；③ 同步 `docs/STATUS.md`、`docs/NATIVE_RESEARCH.md` 与 `README.md`，删除死代码 `helpers/tools.py`，移除 `pyproject.toml` 中未使用的 `gitingest`/`diff-match-patch`/`thefuzz`/`fuzzysearch` 并重锁 `uv.lock`；④ 修复 Windows 测试套件对空 `GIT_CONFIG_VALUE_n` 的环境还原隔离 | **无**（纯本地代码、零费用、不等 Windows） | 全量 `SUPPORTED_TARGETS` 在 `unittest`/`pytest`、`compileall` 通过；新增 13 个生产模块 100% 纳入 CI 白名单；顶层 `agent/graph.py` 零具体实例名硬编码；文档与 `LOCAL_CONTINUATION.md` 事实一致；空 `GIT_CONFIG_VALUE_n` 还原测试与干净 wheel 安装通过。 |
-| **R6：声明式执行器收敛与 20/20 原图闭环** | ① 参照 SWE-bench `TestSpec` 抽取 `NoTlsNativeProfile` + `GenericNoTlsNativeRunner`，消除 `native_*` 逐题样板复制；② 为 `NativeTaskSpec` 增加冻结的 `allowed_baseline_error_cases`（仅限预设 F2P 在 baseline 允许 `ERROR`、post 必为 `PASSED`）与 Django 重复 traceback 标题精确去重，打通 `django-15252` 与 `sympy-18835`；③ 将剩余 11 + 2 = 13 题全部接入生产持久所有者、原图、SQLite 与中断回收；④ 冻结干净公开快照并跑通 GitHub Actions 双平台 CI + 离线 wheel 验收 | 本机 Linux Docker；公开推送需用户确认快照与授权（**零模型费用、不等 Windows**） | 20/20 题均通过 Mock 原图+SQLite+中断清理；`agent/evaluation/` 重复 runner 代码显著收敛；新源码同一提交通过双平台 CI 与离线 wheel 冒烟；不借用旧 CI 成绩。 |
-| **R7：核心 Agent 解决率优化（先离线、后对照实验）** | 按“一次一变量、离线先过再对比”顺序迭代 4 个独立切片：① **R7a 观测掩码**：`render_tool_messages` 增加确定性 `last_n_observations` 掩码；② **R7b 分层定位与可配置研究轮次**：取消 `NATIVE_ARCHITECT_RESEARCH_ROUNDS = 1` 硬锁，支持可配置 2–4 轮并引导“树 → 符号骨架 → 读段”；③ **R7c 编辑局部自纠**：Developer 遇到 S1 `EditStatus.REJECTED` 允许最多 1–2 次带实际文件片段的重试；④ **R7d 有界测试反馈修复**：新增可选 `RepairPolicy.BOUNDED_F2P_FEEDBACK`（默认保留 `REGRESSION_ONLY` 兼容旧合同，复用停滞检测与最多 2 轮/预算上限） | R5 + R6；离线阶段零费用；对照实验需显式预算授权（**不等 Windows**） | 每个切片先用确定性 fake-model 覆盖成功、拒绝、超限、停滞与预算结算；对照实验须在固定任务子集、同模型、同预算下对比基线与改版，如实报告解决率、编辑成功率、平均 token/费用与耗时，无收益则保持默认关闭或回退。 |
-| **R8：16 槽真实模型评测与工程展示收口** | ① 使用通过双平台 CI 的准确源码，刷新官方价格/账户后，完成剩余 16 个未用槽的真实模型评测（及 R7 优胜配置独立 cohort 对照）；② 产出清晰可复现的求职展示文档（架构图、核心不变量、一键确定性 Demo、诚实评测表与失败复盘）；③ 独立评估：独占实验机上的 daemon 创建竞态/磁盘故障矩阵，以及**独立 Windows 实验室**的隔离安全恢复（单独决策，不阻塞主线交付） | 真实评测需刷新价格与预算确认；Windows 专项需独立合法 guest 环境 | 所有 scheduled 槽完整记录结果、usage、保守费用、patch/RunRecord 引用与清理状态；不混用不同策略分母；Windows 恢复须完整通过 A3 hardlink/DACL 负例与正负安全矩阵后方可重新声明支持。 |
+- **R5–R6** 已补齐测试与资源封口，20 题覆盖 13 个通用与 7 个专用执行器。仅预审的 F2P 可接受基线 ERROR，最终仍须通过。
+- **R7** 已实现观测掩码、研究轮次、局部自纠和有界 F2P 反馈。阶段 A 对照不足以支持默认开启，四项继续关闭。
+- **R8** 的 `34fa73d` 对应公开快照 `1523ccb` 通过双平台 CI。该版本 main16 C0 解出 1/16，207 次请求，保守估算 ¥1.288914，16/16 清理封口。历史四槽、阶段 A 各轮与 main16 分母永久分列，禁止复用槽位或把旧 CI 归给新代码。
+
+### R9 离线切片与独立实验
+
+1. 验证诊断只压缩模型视图，转义后上限 1,024 B。保留原始验收证据，输入总额 8,192 B、文件与观测各 2,048 B、HTTP 16,384 B 不变。
+2. Developer 研究在剩余请求数不超过一次时转编辑。传输层继续执行单题 20 请求、¥0.20、启动预留与 UNKNOWN 停止规则。
+3. 逐次统计 NOOP、解析子码、匹配拒绝与其他拒绝，保留原按任务汇总的 edits。分列研究与编辑请求、已知 tokens 和实际结束原因，缺失不推断。
+4. 独立 C5 仅启用一次格式纠错，C0–C4 定义不变，main16 只允许 C0。单块校验与单文件原子提交不变。
+
+离线门禁通过后，另行确认准确提交的双平台 CI、价格与预算授权。在新 cohort 固定任务、模型和预算，重复比较 C0 与 C5，报告波动、失败、费用与解决率。未验证收益前保持关闭。Linux 评测无需等待独立 Windows 实验室。Windows 恢复仍须通过 A3 hardlink/DACL 与正负安全矩阵，daemon 创建竞态和磁盘故障另测。
 
 ---
 

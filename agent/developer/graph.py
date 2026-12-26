@@ -10,6 +10,7 @@ from langgraph.constants import END, START
 from langgraph.graph import StateGraph
 from langgraph.prebuilt import ToolNode
 
+from agent.developer.editing import classify_search_replace_failure
 from agent.developer.runtime import DeveloperRuntime, default_developer_runtime
 from agent.developer.state import (
     DeveloperErrorCode,
@@ -82,6 +83,8 @@ def create_developer_workflow(
     task_id: str | None = None,
 ):
     runtime = runtime or default_developer_runtime()
+    if type(runtime.format_retry_limit) is not int or runtime.format_retry_limit not in (0, 1):
+        raise ValueError("Format retry limit must be 0 or 1")
     if type(runtime.local_retry_limit) is not int or not 0 <= runtime.local_retry_limit <= 2:
         raise ValueError("Local retry limit must be 0, 1 or 2")
     if runtime.max_research_turns is not None and (
@@ -100,6 +103,15 @@ def create_developer_workflow(
         if not for_editing:
             return rendered
         return strip_ai_tool_call_metadata(rendered)
+
+    def next_model(state: SoftwareDeveloperState) -> str:
+        if state.runtime_error_code is not None:
+            return END
+        remaining = runtime.remaining_model_requests
+        return "edit" if remaining is not None and remaining() <= 1 else "research"
+
+    def after_prepare(state: SoftwareDeveloperState) -> str:
+        return next_model(state) if should_continue_after_preparation(state) == "continue" else END
 
     def route_after_research(state: SoftwareDeveloperState) -> str:
         return should_continue_implementation_research(
@@ -310,6 +322,12 @@ def create_developer_workflow(
                     "match_count": int(error_context.get("match_count", 0)),
                     "match_lines": match_lines,
                 }
+            elif state.local_error == EditErrorCode.INVALID_MODEL_RESPONSE.value and error_context:
+                local_edit = {
+                    "code": state.local_error, "attempt": state.local_retries,
+                    "parse_subcode": error_context["parse_subcode"],
+                    "message": "Return exactly one SEARCH/REPLACE block with one separator and no prose.",
+                }
             elif state.local_error == "noop_edit":
                 local_edit = {
                     "code": state.local_error,
@@ -370,6 +388,18 @@ def create_developer_workflow(
         if not staged.ok:
             assert staged.edit_result is not None
             error = staged.edit_result.error_code
+            if (error is EditErrorCode.INVALID_MODEL_RESPONSE
+                    and staged.edit_result.status is EditStatus.REJECTED
+                    and state.local_retries < runtime.format_retry_limit
+                    and (runtime.remaining_model_requests is None or runtime.remaining_model_requests() > 0)):
+                subcode = classify_search_replace_failure(model_output)
+                if subcode is not None:
+                    return {
+                        **budget_update,
+                        "local_error": error.value,
+                        "local_retries": state.local_retries + 1,
+                        "local_error_context": {"parse_subcode": subcode.value},
+                    }
             if (staged.edit_result.status is EditStatus.REJECTED
                     and state.local_retries < runtime.local_retry_limit
                     and error in (EditErrorCode.MATCH_NOT_FOUND, EditErrorCode.MATCH_AMBIGUOUS,
@@ -927,6 +957,19 @@ def create_developer_workflow(
     )
     workflow.add_node("finish_implementation", persist_node(finish_implementation))
 
+    prefix = "reserve_" if budget_boundary is not None else ""
+    destinations = {
+        "research": prefix + "get_clear_implementation_plan_for_atomic_task",
+        "edit": prefix + "stage_diff_for_task",
+        END: END,
+    }
+    workflow.add_conditional_edges("prepare_for_implementation", after_prepare, destinations)
+    workflow.add_conditional_edges("proceed_to_next_atomic_task", next_model, destinations)
+    workflow.add_conditional_edges(
+        "settle_research_tools" if budget_boundary is not None else "research_tool_node",
+        next_model, destinations,
+    )
+
     if budget_boundary is not None:
         for name in (
             "get_clear_implementation_plan_for_atomic_task",
@@ -978,14 +1021,6 @@ def create_developer_workflow(
             {"continue": "prepare_for_implementation", END: END},
         )
         workflow.add_conditional_edges(
-            "prepare_for_implementation",
-            should_continue_after_preparation,
-            {
-                "continue": "reserve_get_clear_implementation_plan_for_atomic_task",
-                END: END,
-            },
-        )
-        workflow.add_conditional_edges(
             "settle_get_clear_implementation_plan_for_atomic_task",
             lambda state: (
                 "end"
@@ -997,16 +1032,6 @@ def create_developer_workflow(
                 "implement_plan": "reserve_stage_diff_for_task",
                 "end": END,
                 END: END,
-            },
-        )
-        workflow.add_conditional_edges(
-            "settle_research_tools",
-            lambda state: (
-                "end" if state.runtime_error_code is not None else "continue"
-            ),
-            {
-                "continue": "reserve_get_clear_implementation_plan_for_atomic_task",
-                "end": END,
             },
         )
         workflow.add_conditional_edges(
@@ -1023,10 +1048,6 @@ def create_developer_workflow(
                 END: END,
                 "end": END,
             },
-        )
-        workflow.add_edge(
-            "proceed_to_next_atomic_task",
-            "reserve_get_clear_implementation_plan_for_atomic_task",
         )
         workflow.add_conditional_edges(
             "check_deadline_before_commit",
@@ -1079,14 +1100,6 @@ def create_developer_workflow(
         {"continue": "prepare_for_implementation", END: END},
     )
     workflow.add_conditional_edges(
-        "prepare_for_implementation",
-        should_continue_after_preparation,
-        {
-            "continue": "get_clear_implementation_plan_for_atomic_task",
-            END: END,
-        },
-    )
-    workflow.add_conditional_edges(
         "get_clear_implementation_plan_for_atomic_task",
         route_after_research,
         {
@@ -1094,9 +1107,6 @@ def create_developer_workflow(
             "implement_plan": "stage_diff_for_task",
             END: END,
         },
-    )
-    workflow.add_edge(
-        "research_tool_node", "get_clear_implementation_plan_for_atomic_task"
     )
     workflow.add_conditional_edges(
         "stage_diff_for_task",
@@ -1107,10 +1117,6 @@ def create_developer_workflow(
             "commit": "commit_file_transaction",
             END: END,
         },
-    )
-    workflow.add_edge(
-        "proceed_to_next_atomic_task",
-        "get_clear_implementation_plan_for_atomic_task",
     )
     workflow.add_conditional_edges(
         "commit_file_transaction",

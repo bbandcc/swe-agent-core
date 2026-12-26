@@ -22,6 +22,9 @@ def bind_graph_runtimes(
         requested = runtime.last_n_observations
         if requested is not None and (type(requested) is not int or requested != window):
             raise ValueError("Observation window differs from RunConfig")
+    limit = developer.format_retry_limit
+    if type(limit) is not int or limit not in (0, config.format_retry_limit):
+        raise ValueError("Developer format retry limit differs from RunConfig")
     retries = developer.local_retry_limit
     if type(retries) is not int or retries not in (0, config.local_retry_limit):
         raise ValueError("Developer retry limit differs from RunConfig")
@@ -35,5 +38,6 @@ def bind_graph_runtimes(
         )
     return (
         replace(architect, research_round_limit=rounds, last_n_observations=window),
-        replace(developer, local_retry_limit=config.local_retry_limit, last_n_observations=window),
+        replace(developer, format_retry_limit=config.format_retry_limit,
+                local_retry_limit=config.local_retry_limit, last_n_observations=window),
     )

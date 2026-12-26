@@ -125,8 +125,11 @@ class RunConfig:
     repair_policy: RepairPolicy = RepairPolicy.REGRESSION_ONLY
     last_n_observations: int | None = None
     local_retry_limit: int = 0
+    format_retry_limit: int = 0
 
     def __post_init__(self) -> None:
+        if type(self.format_retry_limit) is not int or self.format_retry_limit not in (0, 1):
+            raise RunConfigError(RunConfigErrorCode.INVALID_VALUE, "Invalid format_retry_limit.")
         window = self.last_n_observations
         if window is not None and (type(window) is not int or window < 0):
             raise RunConfigError(RunConfigErrorCode.INVALID_VALUE, "Invalid last_n_observations.")
@@ -336,6 +339,9 @@ def load_run_config(environ: Mapping[str, str]) -> RunConfig:
         repair_policy=repair_policy,
         research_round_limit=_optional_integer(environ, "SWE_AGENT_RESEARCH_ROUND_LIMIT"),
         last_n_observations=_optional_integer(environ, "SWE_AGENT_LAST_N_OBSERVATIONS"),
+        format_retry_limit=_parse_integer(
+            environ.get("SWE_AGENT_FORMAT_RETRY_LIMIT", "0"), "SWE_AGENT_FORMAT_RETRY_LIMIT"
+        ),
         local_retry_limit=_parse_integer(
             environ.get("SWE_AGENT_LOCAL_RETRY_LIMIT", "0"), "SWE_AGENT_LOCAL_RETRY_LIMIT"
         ),

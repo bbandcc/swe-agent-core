@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MODEL = "deepseek-v4-flash"
 PRICE_SOURCE = "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/"
 TARGET = "https://github.com/bbandcc/swe-agent-core"
-ARMS = ("C0", "C1", "C2", "C3", "C4")
+ARMS = ("C0", "C1", "C2", "C3", "C4", "C5")
 # Frozen R8 panel, SWE-bench dataset revision 6ec7bb89b9342f664a54a6e0a6ea6501d3437cc2.
 PANEL = (
     (SPHINX8435, "5d8d6275a54f2c5fb72b82383b5712c22d337634"),
@@ -71,6 +71,7 @@ def arm_config(base: RunConfig, arm: str) -> RunConfig:
     return replace(
         base, last_n_observations=4 if arm == "C1" else None,
         research_round_limit=3 if arm == "C2" else None,
+        format_retry_limit=1 if arm == "C5" else 0,
         local_retry_limit=2 if arm == "C3" else 0,
         repair_policy=(RepairPolicy.BOUNDED_F2P_FEEDBACK if arm == "C4"
                        else RepairPolicy.REGRESSION_ONLY),

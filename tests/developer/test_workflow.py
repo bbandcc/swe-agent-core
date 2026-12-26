@@ -533,6 +533,52 @@ class DeveloperWorkflowTests(unittest.TestCase):
             )
             self.assertEqual(target.read_text(encoding="utf-8"), "value = 1\n")
 
+    def test_reserve_last_request_for_edit(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        target = root / "app.py"
+        target.write_text("return 41")
+        used = 19
+
+        def propose(values):
+            nonlocal used
+            used += 1
+            return search_replace_block("return 41", "return 42")
+
+        runtime = DeveloperRuntime(
+            lambda: DeveloperEditExecutor(WorkspaceEditor(root)), lambda: "app.py",
+            lambda _: self.fail("research spent final request"), propose, propose,
+            remaining_model_requests=lambda: 20 - used)
+        create_developer_workflow(runtime, research_tools=[]).invoke(
+            {"implementation_plan": implementation_plan()})
+        self.assertEqual(used, 20)
+        self.assertEqual(target.read_text(), "return 42")
+
+    def test_format_only_retry(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        target = root / "app.py"
+        for first, succeeds in (("private", True), ("private", False),
+                                (search_replace_block("missing", "y"), False),
+                                (search_replace_block("x", "x"), False),
+                                (search_replace_block("return", "y"), False)):
+            target.write_text("x\nreturn\nreturn\n")
+
+            def propose(values):
+                feedback = values["verification_feedback"].get("local_edit")
+                if not feedback:
+                    return first
+                self.assertEqual(first, "private")
+                self.assertEqual(feedback["parse_subcode"], "missing_markers")
+                self.assertEqual(feedback["attempt"], 1)
+                self.assertNotIn("private", str(feedback))
+                return search_replace_block("x", "y") if succeeds else "bad"
+
+            runtime = DeveloperRuntime(
+                lambda: DeveloperEditExecutor(WorkspaceEditor(root)), lambda: "app.py",
+                lambda _: AIMessage("ready"), propose, propose, format_retry_limit=1)
+            create_developer_workflow(runtime, research_tools=[]).invoke(
+                {"implementation_plan": implementation_plan()})
+            self.assertEqual(target.read_text(), ("y" if succeeds else "x") + "\nreturn\nreturn\n")
+
     def test_local_correction_is_bounded_and_atomic(self):
         tmp_path = Path(self.enterContext(tempfile.TemporaryDirectory()))
         target = tmp_path / "app.py"

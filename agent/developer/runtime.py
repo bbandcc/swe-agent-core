@@ -47,6 +47,8 @@ class DeveloperRuntime:
     local_retry_limit: int = 0
     last_n_observations: int | None = None
     max_research_turns: int | None = DEFAULT_MAX_RESEARCH_TURNS
+    remaining_model_requests: Callable[[], int] | None = None
+    format_retry_limit: int = 0
 
 
 @lru_cache(maxsize=1)

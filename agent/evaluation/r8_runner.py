@@ -18,7 +18,7 @@ from agent.evaluation.r8_controls import (
 )
 from agent.evaluation.r8_inputs import Work, load_panel, SPECIAL_ROWS
 from agent.evaluation.r8_metrics import Request, Trial, summarize
-from agent.evaluation.r8_native import run_native
+from agent.evaluation.r8_native import request_stage, run_native
 from agent.evaluation.trial_spend import MAX_REQUESTS, TRIAL_LIMIT_MICROCNY, SettledTrialTransport
 from agent.runtime import RunConfig, semantic_config_digest
 from agent.runtime.budget import BudgetErrorCode
@@ -38,6 +38,9 @@ class _Allowance(httpx.BaseTransport):
         self.lock = threading.Lock()
         self.calls = []
 
+    def remaining_requests(self):
+        return MAX_REQUESTS - self.cap.summary()["requests"]
+
     def handle_request(self, request):
         with self.lock:
             before = self.cap.summary()
@@ -46,13 +49,19 @@ class _Allowance(httpx.BaseTransport):
             try:
                 response = self.cap.handle_request(request)
                 cost = self.cap.summary()["known_microcny"] - before["known_microcny"]
-                usage = response.json()["usage"]
+                body = response.json()
+                usage = body["usage"]
+                choices = body.get("choices")
+                reason = (choices[0].get("finish_reason") if isinstance(choices, list)
+                          and choices and isinstance(choices[0], dict) else None)
+                if reason not in ("stop", "length", "tool_calls", "content_filter", "insufficient_system_resource"):
+                    reason = None
                 self.calls.append(Request(usage["prompt_tokens"], usage["completion_tokens"],
-                                          Decimal(cost) / 1_000_000))
+                                          Decimal(cost) / 1_000_000, request_stage.get(), reason))
                 return response
             finally:
                 if len(self.calls) < self.cap.summary()["requests"]:
-                    self.calls.append(Request(None, None, None))
+                    self.calls.append(Request(None, None, None, request_stage.get()))
 
     def close(self):
         self.cap.close()
@@ -136,6 +145,8 @@ def _run_batch(args, approval, ledger):
             budget_microcny=approval.budget, trial_limit_microcny=TRIAL_LIMIT_MICROCNY,
             panel={p.task_id: dict(base_commit=sha, image=p.image) for p, sha in selected},
         )
+        if base.format_retry_limit:
+            manifest["policy"]["format_retry_limit"] = base.format_retry_limit
         dest.mkdir(mode=0o700, exist_ok=False)
         if ledger:
             for i, work in enumerate(panel):
@@ -177,7 +188,7 @@ def _run_batch(args, approval, ledger):
                 root.mkdir()
             guard = _Allowance(root, left)
             with _environment(), httpx.Client(transport=guard, trust_env=False, follow_redirects=False) as client:
-                rows[i] = run_native(work, base, approval.revision, root, client, rows[i])
+                rows[i] = run_native(work, base, approval.revision, root, client, rows[i], guard.remaining_requests)
         except Exception:
             # No provider or environment text may reach the report.
             rows[i] = replace(rows[i], state="started", reason="native_execution_failed",

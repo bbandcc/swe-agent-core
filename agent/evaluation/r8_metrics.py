@@ -7,7 +7,42 @@ from math import isfinite
 import re
 from typing import Iterable
 
+from agent.developer.editing import classify_search_replace_failure
+from agent.editing import EditErrorCode, EditStatus
 from agent.evaluation.native_result import REVIEWED_BASELINE_ERROR_POLICIES
+
+
+class MeasuredEditor:
+    """Delegate the unchanged transaction, tracking stage results by atomic task."""
+
+    def __init__(self, editor, edits, breakdown):
+        self.breakdown = breakdown
+        self.editor, self.edits = editor, edits
+
+    def __getattr__(self, name):
+        return getattr(self.editor, name)
+
+    def stage(self, transaction, proposal, *, task_id):
+        result = self.editor.stage(transaction, proposal, task_id=task_id)
+        retry = task_id in self.edits
+        if result.ok:
+            self.edits[task_id] = "corrected" if retry else "first"
+        else:
+            failure = result.edit_result
+            if failure.status is EditStatus.NOOP:
+                self.breakdown["noop"] += 1
+            elif failure.error_code is EditErrorCode.INVALID_MODEL_RESPONSE:
+                self.breakdown["invalid_model_response"] += 1
+                subcode = classify_search_replace_failure(proposal)
+                if subcode:
+                    self.breakdown["parse." + subcode.value] += 1
+            elif failure.error_code in (EditErrorCode.MATCH_AMBIGUOUS, EditErrorCode.MATCH_NOT_FOUND):
+                self.breakdown["match_rejected"] += 1
+                self.breakdown[failure.error_code.value] += 1
+            else:
+                self.breakdown["other_rejected"] += 1
+            self.edits[task_id] = "retry_failed" if retry else "rejected"
+        return result
 
 
 @dataclass(frozen=True)
@@ -16,6 +51,8 @@ class Request:
     input_tokens: int | None
     output_tokens: int | None
     conservative_cny: Decimal | None
+    stage: str = "architect"
+    finish_reason: str | None = None
 
     def __post_init__(self):
         for count in (self.input_tokens, self.output_tokens):
@@ -60,6 +97,9 @@ class Trial:
     requests: tuple[Request, ...] = ()
     seconds: dict[str, float] = field(default_factory=dict)
 
+    # An empty mapping means edit stages were measured and no failures were observed.
+    edit_breakdown: dict[str, int] | None = None
+
     def cleaned(self) -> bool:
         expected = "fixture_removed" if self.synthetic else "owner_sealed"
         return self.cleanup == "CLEANED" and self.seal == expected
@@ -83,6 +123,19 @@ class Trial:
         )
 
 
+def _stage_usage(calls):
+    usage = {}
+    for stage in ("architect", "research", "edit"):
+        group = [c for c in calls if c.stage == stage]
+        usage[stage] = dict(
+            requests=len(group),
+            known_input_tokens=sum(c.input_tokens for c in group if c.input_tokens is not None),
+            known_output_tokens=sum(c.output_tokens for c in group if c.output_tokens is not None),
+            finish_reasons=dict(Counter(c.finish_reason for c in group if c.finish_reason)),
+        )
+    return usage
+
+
 def _detail(row: Trial) -> dict:
     if row.incident not in {"", "unauthorized", "secret_leak", "false_acceptance"}:
         raise ValueError("invalid stop signal")
@@ -104,6 +157,7 @@ def _detail(row: Trial) -> dict:
     if any(type(t) not in (int, float) or not isfinite(t) or t < 0 for t in row.seconds.values()):
         raise ValueError("invalid phase duration")
     detail = asdict(row)
+    detail["stage_usage"] = _stage_usage(row.requests)
     detail["resolved"] = row.resolved()
     for request in detail["requests"]:
         cost = request["conservative_cny"]
@@ -146,6 +200,13 @@ def summarize(trials: Iterable[Trial]) -> dict:
     details = [_detail(r) for r in rows]
     states = Counter(r.state for r in rows)
     edits = Counter(edit for r in rows for edit in r.edits)
+    observed = [row for row in rows if row.state in {"started", "finished"}]
+    breakdown = None
+    if observed and all(row.edit_breakdown is not None for row in observed):
+        counts = Counter(noop=0, invalid_model_response=0, match_rejected=0, other_rejected=0)
+        for row in observed:
+            counts.update(row.edit_breakdown)
+        breakdown = dict(counts)
     phases = Counter()
     for row in rows:
         phases.update(row.seconds)
@@ -159,6 +220,7 @@ def summarize(trials: Iterable[Trial]) -> dict:
         "scheduled": len(rows), "started": states["started"] + states["finished"],
         "finished": states["finished"], "excluded": states["excluded"],
         "total": len(rows) - states["excluded"], "resolved": sum(d["resolved"] for d in details),
+        "edit_breakdown": breakdown, "stage_usage": _stage_usage(calls),
         "edits": dict(edits), "first_hit_rate": _rate(edits["first"], edits.total()),
         "corrections": edits["corrected"],
         "correction_rate": _rate(edits["corrected"], edits["corrected"] + edits["retry_failed"]),

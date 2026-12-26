@@ -3,6 +3,7 @@ from dataclasses import dataclass, replace
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
 from collections.abc import Callable
 
@@ -76,8 +77,67 @@ def _excerpt(value: str, limit: int, kind: str, *, values: dict | None = None) -
             + content + "\n[INCOMPLETE VIEW: use repository tools to inspect remaining byte ranges; this is not the complete file.]")
 
 
+def _feedback_view(feedback: dict) -> str:
+    """Budget the JSON string again as an escaped field of the outer model view."""
+    def compact(value):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+    def size():
+        return len(compact(compact(view)).encode())
+
+    view = dict(diagnostic_data_trust="untrusted", attempt=feedback.get("attempt", 0),
+                status=feedback.get("status"), truncated=True, case_ids=[])
+    states = {}
+    aliases = {}
+    statuses = {"pass": "passed", "fail": "failed", "timeout": "error", "execution_error": "error"}
+    for phase in ("baseline", "post"):
+        counts = dict(passed=0, failed=0, error=0, not_run=0)
+        states[phase] = {}
+        for result in feedback.get(phase + "_results", []):
+            for case in result.get("cases") or [result]:
+                status = statuses.get(case["status"], case["status"])
+                status = status if status in counts else "not_run"
+                counts[status] += 1
+                if "case_id" in case:
+                    key = case["case_id"]
+                    # Native observer IDs are already anonymous. Never forward arbitrary test names.
+                    match = re.fullmatch(r"(?:test_observer::test_case\[)?(c[0-9]{4,8})\]?", key)
+                    alias = match[1] if match else aliases.setdefault(key, f"anon{len(aliases)}")
+                    states[phase][alias] = status
+        view[phase] = counts
+
+    if "local_edit" in feedback:
+        local = feedback["local_edit"]
+        view["local_edit"] = {k: local[k] for k in ("code", "attempt", "message", "parse_subcode",
+                                                     "match_count", "match_lines") if k in local}
+    if size() > 1024:
+        raise ContextBudgetError("Combined runtime inputs exceed the model-view budget.")
+    before, after = states["baseline"], states["post"]
+    changed = [key for key in after if key in before and before[key] != after[key]]
+    failures = [key for key in after if after[key] in ("failed", "error")]
+    for key in dict.fromkeys(changed + failures):
+        view["case_ids"].append(key)
+        if size() > 1024:
+            view["case_ids"].pop()
+            break
+    return compact(view)
+
+
 def _view(values: dict) -> dict:
     projected = dict(values)
+    feedback = values.get("verification_feedback")
+    if feedback and ("baseline_results" in feedback or "post_results" in feedback):
+        projected["verification_feedback"] = _feedback_view(feedback)
+    elif feedback and "local_edit" in feedback:
+        # Keep C3's dictionary shape and excerpt within the same field allowance.
+        local = dict(feedback["local_edit"])
+        bounded = {**feedback, "local_edit": local}
+        while len(json.dumps(bounded, ensure_ascii=False, separators=(",", ":")).encode()) > 1024:
+            if not local.get("excerpt"):
+                raise ContextBudgetError("Combined runtime inputs exceed the model-view budget.")
+            local["excerpt"] = local["excerpt"][:len(local["excerpt"]) // 2]
+            bounded["truncated"] = True
+        projected["verification_feedback"] = bounded
     timeout = projected.get("_model_request_timeout_seconds", 45.0)
     if (type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0):
         raise ContextBudgetError("Model timeout must be finite and positive.")

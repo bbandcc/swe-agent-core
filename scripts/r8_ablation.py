@@ -81,6 +81,8 @@ def run(argv=None) -> dict:
                         repair_policy=config.repair_policy.value),
             effective_rounds=config.research_round_limit or NATIVE_ARCHITECT_RESEARCH_ROUNDS,
         )
+        if config.format_retry_limit > 0:
+            metadata["policy"]["format_retry_limit"] = config.format_retry_limit
         if args.dry_run:
             plan = summarize(Trial(p.task_id, digest, "scheduled") for p, _ in PANEL)
             return dict(plan, **metadata, status="DRY_RUN",

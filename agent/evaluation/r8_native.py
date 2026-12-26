@@ -1,6 +1,8 @@
 """One native attempt series. No admission or grading shortcuts for feedback arms."""
 
+from collections import Counter
 from contextlib import closing
+from contextvars import ContextVar
 from dataclasses import replace
 import shutil
 import sqlite3
@@ -21,7 +23,7 @@ from agent.evaluation.native_xarray4493_runner import NativeXarray4493Runner
 from agent.evaluation.native_generic_candidate import prepare_generic_candidate
 from agent.evaluation.native_generic_runner import GenericNoTlsNativeRunner, reviewed_runner_profile_for_task
 from agent.evaluation.native_graph import native_graph_factory
-from agent.evaluation.r8_metrics import Case
+from agent.evaluation.r8_metrics import Case, MeasuredEditor
 from agent.evaluation.repository_observer import tree_fingerprint
 from agent.evaluation.repository_runtime import build_repository_runtimes
 from agent.outcome import WorkflowOutcome
@@ -31,26 +33,20 @@ from agent.runtime.durable import DurableRunStatus, start_run
 from agent.runtime.trajectory import JsonlEventSink
 
 
-class _MeasuredEditor:
-    """Delegate the unchanged transaction, tracking stage results by atomic task."""
-
-    def __init__(self, editor, edits):
-        self.editor, self.edits = editor, edits
-
-    def __getattr__(self, name):
-        return getattr(self.editor, name)
-
-    def stage(self, transaction, proposal, *, task_id):
-        result = self.editor.stage(transaction, proposal, task_id=task_id)
-        retry = task_id in self.edits
-        if result.ok:
-            self.edits[task_id] = "corrected" if retry else "first"
-        else:
-            self.edits[task_id] = "retry_failed" if retry else "rejected"
-        return result
+request_stage = ContextVar("r8_request_stage", default="architect")
 
 
-def _dependencies(config, policy, client, edits):
+def _in_stage(stage, call):
+    def invoke(values):
+        token = request_stage.set(stage)
+        try:
+            return call(values)
+        finally:
+            request_stage.reset(token)
+    return invoke
+
+
+def _dependencies(config, policy, client, edits, breakdown, remaining_requests):
     def factory(settings, *, max_output_tokens, request_timeout_seconds, max_retries):
         if max_retries != 0 or max_output_tokens != 2048:
             raise ValueError("unapproved model limits")
@@ -63,8 +59,14 @@ def _dependencies(config, policy, client, edits):
     dependencies = build_repository_runtimes(
         config.model, config.workspace_root, model_factory=factory, policy=policy, json_plan=True,
     )
-    original = dependencies.developer.edit_executor
-    developer = replace(dependencies.developer, edit_executor=lambda: _MeasuredEditor(original(), edits))
+    source = dependencies.developer
+    developer = replace(
+        source, remaining_model_requests=remaining_requests,
+        research_atomic_task=_in_stage("research", source.research_atomic_task),
+        propose_existing_file_edit=_in_stage("edit", source.propose_existing_file_edit),
+        propose_new_file=_in_stage("edit", source.propose_new_file),
+        edit_executor=lambda: MeasuredEditor(source.edit_executor(), edits, breakdown),
+    )
     return replace(dependencies, developer=developer)
 
 
@@ -119,7 +121,7 @@ def _runner(work, materials, profile, identity, model_sha, **roots):
     )
 
 
-def run_native(work, base, revision, root, client, trial):
+def run_native(work, base, revision, root, client, trial, remaining_requests):
     task = work.task
     profile = reviewed_runner_profile_for_task(task)
     special = task.instance_id == XARRAY4493.task_id
@@ -135,6 +137,7 @@ def run_native(work, base, revision, root, client, trial):
     identity = RunIdentity("r8-" + uuid4().hex, "thread-" + uuid4().hex,
                            task.instance_id, WorkspaceIdentity.from_root(generation))
     edits = {}
+    breakdown = Counter()
 
     if special:
         owner_context = container.lease_owner(owner, execution_deadline=monotonic() + pins.lease_limit_seconds,
@@ -149,7 +152,7 @@ def run_native(work, base, revision, root, client, trial):
             )
             config = replace(base, workspace_root=generation, runtime_root=runtime,
                              timeout_seconds=pins.lease_limit_seconds - 100, verification_specs=(runner.spec,))
-            deps = _dependencies(config, policy, client, edits)
+            deps = _dependencies(config, policy, client, edits, breakdown, remaining_requests)
             config = replace(config, access_policy=deps.access_policy)
             request = StartRequest(identity, semantic_config_digest(config), revision)
             sink = JsonlEventSink(runtime)
@@ -188,6 +191,6 @@ def run_native(work, base, revision, root, client, trial):
         checked_sha256=checked, final_sha256=tree_fingerprint(generation, max_entries=limit),
         expected_f2p=task.fail_to_pass, expected_p2p=task.pass_to_pass,
         f2p=_cases(task.fail_to_pass, observations), p2p=_cases(task.pass_to_pass, observations),
-        edits=tuple(edits.values()), repairs=state.get("repair_attempts", 0),
+        edit_breakdown=dict(breakdown), edits=tuple(edits.values()), repairs=state.get("repair_attempts", 0),
         seconds={"setup": ready-start, "graph": end-ready, "cleanup_audit": monotonic()-end},
     )

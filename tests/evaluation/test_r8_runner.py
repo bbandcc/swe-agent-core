@@ -285,12 +285,69 @@ class R8RunnerTests(unittest.TestCase):
             for field in ("graph_completed", "accepted", "audited", "resolved"):
                 self.assertFalse(trial[field], field)
 
+    def test_format_retry_and_rejection_breakdown(self):
+        def replies():
+            source = self.panel_replies()
+            for index in range(4):
+                for _ in range(5):
+                    yield next(source)
+                valid = next(source)
+                next(source)
+                next(source)
+                if index == 1:
+                    yield "private"
+                    yield valid
+                elif index == 0:
+                    yield valid.replace("return 2", "return 1")
+                elif index == 2:
+                    yield valid.replace("return 1", "return 9")
+                else:
+                    yield valid.replace("=======", "=======\n=======")
+                    yield "private"
+
+        self.replies = replies()
+        report = self.invoke("C5")
+        counts = report["edit_breakdown"]
+        self.assertEqual(counts["noop"], 1)
+        self.assertEqual(counts["match_rejected"], 1)
+        self.assertEqual(counts["invalid_model_response"], 3)
+        self.assertEqual(counts["parse.missing_markers"], 2)
+        self.assertEqual(counts["parse.multiple_separators"], 1)
+        self.assertEqual(report["edits"]["corrected"], 1)
+        self.assertEqual(report["stage_usage"]["edit"]["requests"], 6)
+
+    def test_last_dispatch_is_an_edit_and_next_is_refused(self):
+        def replies():
+            source = self.panel_replies()
+            for _ in range(4):
+                for _ in range(3):
+                    yield next(source)
+                plan = json.loads(next(source))
+                plan["tasks"][0]["atomic_tasks"] *= 9
+                yield json.dumps(plan)
+                for _ in range(4):
+                    next(source)
+                for i in range(1, 9):
+                    yield "review"
+                    yield f"<<<<<<< SEARCH\n    return {i}\n=======\n    return {i+1}\n>>>>>>> REPLACE"
+        self.replies = replies()
+        report = self.invoke()
+        for trial in report["trials"]:
+            self.assertEqual(len(trial["requests"]), 20)
+            self.assertEqual(trial["requests"][-1]["stage"], "edit")
+            self.assertEqual(trial["reason"], "model_request_limit_exceeded")
+
     def test_panel_with_repair_binds_real_receipts(self):
         self.replies = self.panel_replies()
         report = self.invoke("C4")
         self.assertEqual(report["resolved"], 4, report)
         self.assertEqual(report["repair_converted"], 4)
         self.assertEqual(report["api_requests"], 32)
+        for stage in ("research", "edit"):
+            usage = report["stage_usage"][stage]
+            self.assertEqual((usage["requests"], usage["known_input_tokens"],
+                              usage["known_output_tokens"]), (8, 400, 160))
+            self.assertEqual(usage["finish_reasons"], {"stop": 8})
         self.assertEqual(report["usage_coverage"], 1)
         for trial in report["trials"]:
             self.assertEqual(trial["seal"], "owner_sealed")
@@ -411,7 +468,7 @@ class R8RunnerTests(unittest.TestCase):
 
     def test_main_gates(self):
         for kwargs in (dict(batch="B5"), dict(ledger=Path.cwd()), dict(cap="NaN"),
-                       dict(cap="0.114687"), *(dict(arm=f"C{i}") for i in range(1, 5))):
+                       dict(cap="0.114687"), *(dict(arm=f"C{i}") for i in range(1, 6))):
             with self.subTest(**kwargs):
                 self.assertEqual(self.main_batch(**kwargs)["status"], "NOT_STARTED")
         self.assertFalse(self.calls)

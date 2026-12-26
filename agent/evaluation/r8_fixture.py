@@ -1,5 +1,6 @@
 """Authored fake-model controls. No subprocess checks, native receipts or provider calls."""
 
+from collections import Counter
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
@@ -16,9 +17,9 @@ from agent.common.entities import AtomicTask, ImplementationPlan, Implementation
 from agent.developer.editing import DeveloperEditExecutor
 from agent.developer.graph import create_developer_workflow
 from agent.developer.runtime import DeveloperRuntime
-from agent.editing import EditStatus, WorkspaceEditor
+from agent.editing import WorkspaceEditor
 from agent.evaluation.native_graph import NATIVE_ARCHITECT_RESEARCH_ROUNDS
-from agent.evaluation.r8_metrics import Case, Trial, summarize
+from agent.evaluation.r8_metrics import Case, MeasuredEditor, Trial, summarize
 from agent.graph import create_workflow_graph
 from agent.outcome import WorkflowOutcome
 from agent.runtime import RunConfig, semantic_config_digest
@@ -94,21 +95,19 @@ def _trial(config, root, scenario):
             {"name": "inspect_fixture", "args": {}, "id": f"dev-{observations}"},
         ])
 
-    edits = []
+    edits = {}
+    breakdown = Counter()
+    editor = MeasuredEditor(DeveloperEditExecutor(WorkspaceEditor(root)), edits, breakdown)
 
     def propose(values):
         feedback = values["verification_feedback"]
         if feedback.get("local_edit"):
-            edits[-1] = "corrected"
             old, new = 1, 3
         elif feedback:
-            edits.append("first")
             old, new = 2, 3
         elif scenario == "retry":
-            edits.append("rejected")
             old, new = 99, 3
         else:
-            edits.append("first")
             old, new = 1, 2
         return f"<<<<<<< SEARCH\nvalue = {old}\n=======\nvalue = {new}\n>>>>>>> REPLACE"
 
@@ -120,7 +119,7 @@ def _trial(config, root, scenario):
             research, lambda _: plan, lambda: "app.py",
         ),
         DeveloperRuntime(
-            lambda: DeveloperEditExecutor(WorkspaceEditor(root)), lambda: "app.py",
+            lambda: editor, lambda: "app.py",
             inspect, propose, propose,
         ),
         default_rounds=NATIVE_ARCHITECT_RESEARCH_ROUNDS,
@@ -140,8 +139,6 @@ def _trial(config, root, scenario):
     elapsed = monotonic() - started
     if rounds != architect.research_round_limit or not runner.snapshots or not edits:
         raise RuntimeError("fixture failed before observation")
-    if result["last_edit_result"].status is not EditStatus.APPLIED:
-        edits[-1] = "retry_failed" if edits[-1] == "corrected" else "rejected"
 
     has_post = len(runner.snapshots) > 1
     checked = runner.snapshots[-1]
@@ -156,7 +153,7 @@ def _trial(config, root, scenario):
         expected_f2p=("fix",), expected_p2p=("keep",),
         f2p=(Case("fix", "FAILED", status if has_post else "NOT_RUN"),),
         p2p=(Case("keep", "PASSED", "PASSED" if has_post else "NOT_RUN"),),
-        edits=tuple(edits), repairs=result.get("repair_attempts", 0),
+        edit_breakdown=dict(breakdown), edits=tuple(edits.values()), repairs=result.get("repair_attempts", 0),
         seconds={"verification": runner.seconds, "graph_other": elapsed - runner.seconds},
     )
     return trial, rounds, masked

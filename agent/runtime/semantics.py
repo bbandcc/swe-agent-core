@@ -43,6 +43,8 @@ def _semantic_config_payload(config: RunConfig) -> dict[str, Any]:
     options = {}
     if config.last_n_observations is not None:
         options["last_n_observations"] = config.last_n_observations
+    if config.format_retry_limit:
+        options["format_retry_limit"] = config.format_retry_limit
     if config.local_retry_limit:
         options["local_retry_limit"] = config.local_retry_limit
     if config.research_round_limit is not None:
