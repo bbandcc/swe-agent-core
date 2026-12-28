@@ -14,6 +14,7 @@ from pydantic import PlainSerializer, SkipValidation
 from agent.common.tool_message_renderer import (
     INCOMPLETE_TOOL_EXCHANGE_MARKER, UNTRUSTED_EVIDENCE_MARKER, render_tool_messages,
 )
+from agent.evaluation.evidence_projection import compact_exchanges
 from agent.tools.codemap import _SYMBOL_ADAPTERS, get_raw_file_content
 from agent.tools.read_contract import clip_utf8, tool_failure
 from agent.tools.symbol_contract import MAX_SYMBOL_INPUT_BYTES, SourceSymbol
@@ -417,7 +418,8 @@ def _is_exchange(rendered, index):
 
 
 def project_research_context(messages: Sequence[AnyMessage], *, max_bytes: int = 8192,
-                             max_messages: int = 14, thinking_mode: str = "disabled") -> list[AnyMessage]:
+                             max_messages: int = 14, thinking_mode: str = "disabled",
+                             compact_evidence: bool = False) -> list[AnyMessage]:
     """Render a bounded view, retaining the first task and recent complete pairs.
 
     Budget covers serialized role/content only; callers must still validate the
@@ -429,6 +431,10 @@ def project_research_context(messages: Sequence[AnyMessage], *, max_bytes: int =
     if not messages:
         return []
     rendered = render_tool_messages(messages)
+    if compact_evidence:
+        pairs = [i for i in range(max(0, len(rendered)-2*max_messages), len(rendered))
+                 if _is_exchange(rendered, i)]
+        rendered = compact_exchanges(rendered, pairs)
     if thinking_mode == "enabled":
         rendered = _thinking_history(rendered)
     def encoded(items):

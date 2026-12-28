@@ -14,6 +14,7 @@ from agent.common.workspace_tree_evidence import render_workspace_tree_evidence
 from agent.common.entities import ImplementationPlan
 from agent.config import build_chat_model
 from agent.config import ModelSettings
+from agent.runtime.architect_variant import ArchitectVariant
 from agent.runtime.budget import BudgetErrorCode
 from agent.runtime.calls import (
     ModelCallResult,
@@ -62,6 +63,7 @@ class ArchitectRuntime:
     load_codebase_structure: Callable[[], str]
     research_round_limit: int | None = None
     last_n_observations: int | None = None
+    architect_variant: ArchitectVariant | None = None
 
 
 @lru_cache(maxsize=1)
@@ -129,23 +131,31 @@ def durable_architect_runtime(
     research_tools: Sequence[BaseTool] | None = None,
     load_codebase_structure: Callable[[], str] | None = None,
     json_plan: bool = False,
+    architect_variant: ArchitectVariant | None = None,
 ) -> ArchitectRuntime:
     """Retain raw usage; optionally inject a bounded model and matching tools.
 
     The caller must pass the same research tools to the graph's ToolNode.
     None preserves the production defaults; an empty sequence advertises none.
     """
+    if architect_variant is not None and (
+        type(architect_variant) is not ArchitectVariant or not json_plan
+        or max_output_tokens != 4096 or model_factory is None
+    ):
+        raise ValueError("Architect experiments require a bounded JSON repository runtime.")
     plan_prompt = markdown_to_prompt_template(
         "agent/architect/prompts/plan_next_step_prompt.md"
     )
     check_prompt = markdown_to_prompt_template(
-        "agent/architect/prompts/check_research_already_explored.md"
+        "agent/architect/prompts/compact_check.md" if architect_variant is ArchitectVariant.CHECK
+        else "agent/architect/prompts/check_research_already_explored.md"
     )
     research_prompt = markdown_to_prompt_template(
         "agent/architect/prompts/conduct_research_plan_prompt.md"
     )
     extract_prompt = markdown_to_prompt_template(
-        "agent/architect/prompts/extract_implementation_plan.md"
+        "agent/architect/prompts/compact_plan.md" if architect_variant is ArchitectVariant.PLAN
+        else "agent/architect/prompts/extract_implementation_plan.md"
     )
     parser = JsonOutputParser(pydantic_object=ImplementationPlan)
     retry_policy = model_retry_policy or ModelRetryPolicy()
@@ -154,13 +164,13 @@ def durable_architect_runtime(
         search_tools + codemap_tools if research_tools is None else research_tools
     )
 
-    def model_for(values):
+    def model_for(values, *, extraction=False):
         timeout = values.get(
             "_model_request_timeout_seconds", model_request_timeout_seconds
         )
         return factory(
             settings,
-            max_output_tokens=max_output_tokens,
+            max_output_tokens=architect_variant.plan_limit if extraction and architect_variant else max_output_tokens,
             request_timeout_seconds=timeout,
             max_retries=retry_policy.max_attempts - 1,
         )
@@ -181,7 +191,7 @@ def durable_architect_runtime(
         return capture_model_result(result["parsed"], result["raw"], pricing)
 
     def invoke_extract(values):
-        model = model_for(values)
+        model = model_for(values, extraction=True)
         if json_plan:
             model = model.bind(response_format={"type": "json_object"})
         runnable = extract_prompt | model
@@ -218,6 +228,7 @@ def durable_architect_runtime(
         check_research_step=lambda values: invoke_structured(
             check_prompt, ResearchEvaluation, values
         ),
+        architect_variant=architect_variant,
         conduct_research=invoke_research,
         extract_implementation_plan=invoke_extract,
         load_codebase_structure=(

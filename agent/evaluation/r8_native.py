@@ -1,7 +1,6 @@
 """One native attempt series. No admission or grading shortcuts for feedback arms."""
 
 from collections import Counter
-from contextvars import ContextVar
 from dataclasses import replace
 import shutil
 from time import monotonic
@@ -11,6 +10,7 @@ from langchain_core.messages import HumanMessage
 from langchain_deepseek import ChatDeepSeek
 
 from agent.evaluation import native_nontls_lease as ownership
+from agent.evaluation.model_stage import current_stage
 from agent.evaluation.native_flask5063.candidate import member_spec
 from agent.evaluation.native_flask5063_runner import NativeFlask5063Runner
 from agent.evaluation.native_nontls_profile import FLASK5063, SYMPY14308, XARRAY4493
@@ -30,22 +30,15 @@ from agent.runtime.durable import DurableRunStatus, start_run
 from agent.runtime.trajectory import JsonlEventSink
 
 
-request_stage = ContextVar("r8_request_stage", default="architect")
-
-
-def _in_stage(stage, call):
-    def invoke(values):
-        token = request_stage.set(stage)
-        try:
-            return call(values)
-        finally:
-            request_stage.reset(token)
-    return invoke
-
-
 def _dependencies(config, policy, client, edits, breakdown, remaining_requests):
+    variant = config.architect_variant
+
     def factory(settings, *, max_output_tokens, request_timeout_seconds, max_retries):
-        if max_retries != 0 or max_output_tokens != config.model_max_output_tokens:
+        stage = current_stage.get()
+        if stage is None or stage.variant is not variant:
+            raise ValueError("Missing or inconsistent model stage")
+        expected = stage.limit if variant else config.model_max_output_tokens
+        if max_retries != 0 or max_output_tokens != expected:
             raise ValueError("unapproved model limits")
         return ChatDeepSeek(
             model=settings.model, base_url=settings.base_url, api_key=settings.api_key,
@@ -56,13 +49,11 @@ def _dependencies(config, policy, client, edits, breakdown, remaining_requests):
     dependencies = build_repository_runtimes(
         config.model, config.workspace_root, model_factory=factory, policy=policy, json_plan=True,
         max_output_tokens=config.model_max_output_tokens, thinking_mode=config.thinking_mode,
+        architect_variant=config.architect_variant,
     )
     source = dependencies.developer
     developer = replace(
         source, remaining_model_requests=remaining_requests,
-        research_atomic_task=_in_stage("research", source.research_atomic_task),
-        propose_existing_file_edit=_in_stage("edit", source.propose_existing_file_edit),
-        propose_new_file=_in_stage("edit", source.propose_new_file),
         edit_executor=lambda: MeasuredEditor(source.edit_executor(), edits, breakdown),
     )
     return replace(dependencies, developer=developer)

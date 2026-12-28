@@ -1,6 +1,12 @@
 # 支持范围与验证状态
 
-## 当前有效状态（2026-12-27，R10 `f188404` C6 首题中断）
+## 当前有效状态（2026-12-28，R10 C6 固定四题）
+
+- [公开快照 d0d0369](https://github.com/bbandcc/swe-agent-core/commit/d0d03691f9f1acfcdf365af3cec23f0853eb604c) 的 main push [CI 52199531681](https://github.com/bbandcc/swe-agent-core/actions/runs/52199531681) 在 Ubuntu 和 Windows 均成功。
+- C6 开启思考，输出上限 4096。计划、启动、完成各 4 题，**解决 0/4，排除 0**。四题末次 Architect 输出均触顶，记录 `model_output_truncated`，无编辑或原生验收。四题均 `CLEANED/owner_sealed`，批次能在单题失败后继续。
+- 14 请求保守结算 ¥0.256426，未决为零。截断仍存在，无同提交对照，不能推断模型或思考模式优劣。C0 保持默认，C6 默认关闭。与下列中断批次及其他评测分列。
+
+## 历史快照（2026-12-27，R10 `f188404` C6 首题中断）
 
 - [公开快照 03bb344](https://github.com/bbandcc/swe-agent-core/commit/03bb3440f869e27a51871ca4d47adcb21eef9d80) 的 [CI 51968535485](https://github.com/bbandcc/swe-agent-core/actions/runs/51968535485) 在 Ubuntu 和 Windows 均成功。
 - 唯一 C6（思考开启，输出上限 4096）计划 4 题，启动 1、完成 0、解决 0、排除 0。Sphinx-8435 第四次 Architect 调用的 4096 个输出 token 全为推理，记录到 `length` 和 `LengthFinishReasonError`，批次 `STOPPED / native_execution_failed`。其余三题未启动，无完成样本，不计算解决率或推断思考模式优劣。

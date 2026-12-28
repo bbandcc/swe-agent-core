@@ -16,6 +16,8 @@ PROMPT_PATHS = (
     "agent/prompts/act_step_prompt.md",
     "agent/prompts/think_step_prompt.md",
     "agent/architect/prompts/check_research_already_explored.md",
+    "agent/architect/prompts/compact_check.md",
+    "agent/architect/prompts/compact_plan.md",
     "agent/architect/prompts/conduct_research_plan_prompt.md",
     "agent/architect/prompts/extract_implementation_plan.md",
     "agent/architect/prompts/plan_next_step_prompt.md",
@@ -74,7 +76,7 @@ with patch("builtins.open", require_utf8), patch("io.open", require_utf8_io):
         else:
             rendered.append(template.format(**values))
 
-assert len(prompts) == 11
+assert len(prompts) == 13
 assert any("\u2014" in text for text in rendered)
 print(json.dumps({"rendered": len(prompts), "cwd": os.getcwd()}))
 '''
@@ -98,7 +100,7 @@ print(json.dumps({"rendered": len(prompts), "cwd": os.getcwd()}))
             0,
             msg=f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}",
         )
-        self.assertEqual(json.loads(result.stdout)["rendered"], 11)
+        self.assertEqual(json.loads(result.stdout)["rendered"], len(PROMPT_PATHS))
 
 
 class CleanWheelInstallationTests(unittest.TestCase):
@@ -272,7 +274,7 @@ for path in expected:
     else:
         assert template.format(**values) is not None
     rendered += 1
-assert rendered == 11
+assert rendered == 13
 print(json.dumps({"rendered": rendered, "prefix": str(prefix), "cwd": os.getcwd()}))
 '''
             smoke_env = install_env.copy()
@@ -297,7 +299,7 @@ print(json.dumps({"rendered": rendered, "prefix": str(prefix), "cwd": os.getcwd(
                 0,
                 msg=f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}",
             )
-            self.assertEqual(json.loads(result.stdout)["rendered"], 11)
+            self.assertEqual(json.loads(result.stdout)["rendered"], len(PROMPT_PATHS))
 
             cli = subprocess.run(
                 [str(python), "-m", "agent.runtime", "--help"],

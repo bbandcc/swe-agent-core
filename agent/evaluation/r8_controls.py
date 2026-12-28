@@ -25,6 +25,7 @@ from agent.evaluation.pilot_spend import (
 )
 from agent.evaluation.trial_spend import TRIAL_LIMIT_MICROCNY
 from agent.runtime import AgentCodeRevision, RunConfig
+from agent.runtime.architect_variant import ArchitectVariant
 from agent.runtime.revision import detect_agent_code_revision
 from agent.verification import RepairPolicy
 
@@ -32,7 +33,13 @@ ROOT = Path(__file__).resolve().parents[2]
 MODEL = "deepseek-v4-flash"
 PRICE_SOURCE = "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/"
 TARGET = "https://github.com/bbandcc/swe-agent-core"
-ARMS = ("C0", "C1", "C2", "C3", "C4", "C5", "C6")
+VARIANTS = MappingProxyType({
+    "C7": ArchitectVariant.CHECK,
+    "C8": ArchitectVariant.PLAN,
+    "C9": ArchitectVariant.EVIDENCE,
+    "C10": ArchitectVariant.EXTRACTION,
+})
+ARMS = ("C0", "C1", "C2", "C3", "C4", "C5", "C6", *VARIANTS)
 # Frozen R8 panel, SWE-bench dataset revision 6ec7bb89b9342f664a54a6e0a6ea6501d3437cc2.
 PANEL = (
     (SPHINX8435, "5d8d6275a54f2c5fb72b82383b5712c22d337634"),
@@ -65,6 +72,8 @@ BATCHES = MappingProxyType({
 
 
 def start_reserve(arm: str) -> int:
+    if arm in VARIANTS:
+        return reservation_microcny(INPUT_TOKENS, VARIANTS[arm].plan_limit)
     return reservation_microcny(INPUT_TOKENS, 4096 if arm == "C6" else OUTPUT_TOKENS)
 
 
@@ -72,9 +81,11 @@ def arm_config(base: RunConfig, arm: str) -> RunConfig:
     """Apply one independent experiment to the supplied baseline."""
     if arm not in ARMS:
         raise ValueError("unknown arm")
+    thinking = arm == "C6" or arm in VARIANTS
     return replace(
-        base, thinking_mode="enabled" if arm == "C6" else "disabled",
-        model_max_output_tokens=4096 if arm == "C6" else base.model_max_output_tokens,
+        base, thinking_mode="enabled" if thinking else "disabled",
+        architect_variant=VARIANTS.get(arm),
+        model_max_output_tokens=4096 if thinking else base.model_max_output_tokens,
         last_n_observations=4 if arm == "C1" else None,
         research_round_limit=3 if arm == "C2" else None,
         format_retry_limit=1 if arm == "C5" else 0,

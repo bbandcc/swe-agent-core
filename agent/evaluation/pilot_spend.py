@@ -13,6 +13,7 @@ import threading
 
 import httpx
 
+from agent.evaluation.model_stage import EXTRACT, ModelStage, current_stage
 from agent.runtime.calls import ModelRequestRejected
 from agent.runtime.budget import BudgetErrorCode
 MAX_REQUESTS = 8
@@ -68,7 +69,7 @@ def _schema(value: object, depth: int = 0) -> bool:
     return False
 
 
-def _admit(request: httpx.Request) -> tuple[httpx.Request, str, int, int]:
+def _admit(request: httpx.Request, stage: ModelStage | None = None) -> tuple[httpx.Request, str, int, int]:
     url = request.url
     if (request.method != "POST" or url.scheme != "https" or url.host != "api.deepseek.com"
             or url.port not in (None, 443) or url.raw_path != b"/chat/completions" or url.userinfo):
@@ -83,10 +84,21 @@ def _admit(request: httpx.Request) -> tuple[httpx.Request, str, int, int]:
                    "tools", "tool_choice", "parallel_tool_calls", "response_format"}
         if type(body) is not dict or set(body) - allowed:
             raise ValueError("fields")
+        policies = ((OUTPUT_TOKENS, {"type": "disabled"}), (4096, {"type": "enabled"}))
+        if stage is not None:
+            if type(stage) is not ModelStage or stage is not current_stage.get() or not stage.variant:
+                raise ValueError("policy")
+            policies = ((stage.limit, {"type": "enabled"}),)
+            if stage.name != EXTRACT and body.get("response_format") == {"type": "json_object"}:
+                raise ValueError("policy")
+            if stage.name == EXTRACT and (
+                body.get("response_format") != {"type": "json_object"}
+                or any(k in body for k in ("tools", "tool_choice", "parallel_tool_calls"))
+            ):
+                raise ValueError("policy")
         if (body.get("model") not in FLASH_WIRE_IDS or body.get("stream") is not False
                 or type(body.get("max_tokens")) is not int
-                or (body["max_tokens"], body.get("thinking")) not in (
-                    (OUTPUT_TOKENS, {"type": "disabled"}), (4096, {"type": "enabled"}))
+                or (body["max_tokens"], body.get("thinking")) not in policies
                 or type(body.get("n", 1)) is not int or body.get("n", 1) != 1):
             raise ValueError("policy")
         if ("temperature" in body and (type(body["temperature"]) not in (int, float)
@@ -156,8 +168,8 @@ def request_input_bound(request: httpx.Request) -> int:
     return request_bounds(request)[0]
 
 
-def request_bounds(request: httpx.Request) -> tuple[int, int]:
-    return _admit(request)[2:]
+def request_bounds(request: httpx.Request, *, stage: ModelStage | None = None) -> tuple[int, int]:
+    return _admit(request, stage)[2:]
 
 
 def reasoning_tokens(usage: dict) -> int:
@@ -172,7 +184,7 @@ def reasoning_tokens(usage: dict) -> int:
 
 
 def reservation_microcny(input_bound: int, output_bound: int = OUTPUT_TOKENS) -> int:
-    if type(output_bound) is not int or output_bound not in (OUTPUT_TOKENS, 4096):
+    if type(output_bound) is not int or output_bound not in (OUTPUT_TOKENS, 4096, 6144):
         raise ValueError("Invalid output bound")
     if type(input_bound) is not int or not 1 <= input_bound <= INPUT_TOKENS:
         raise ValueError("Invalid input bound")
@@ -183,7 +195,13 @@ class CappedDeepSeekTransport(httpx.BaseTransport):
     """Gate every final HTTP dispatch; each instance owns a new trial ledger."""
 
     def __init__(self, inner_transport: httpx.BaseTransport, ledger_path: str | Path, *,
-                 input_bound: int = INPUT_TOKENS, output_bound: int = OUTPUT_TOKENS):
+                 input_bound: int = INPUT_TOKENS, output_bound: int = OUTPUT_TOKENS,
+                 stage: ModelStage | None = None):
+        if stage is not None and (stage is not current_stage.get() or not stage.variant or output_bound != stage.limit):
+            raise ValueError("Inconsistent model stage")
+        if output_bound == 6144 and stage is None:
+            raise ValueError("Missing extraction stage")
+        self._stage = stage
         self._reserve = reservation_microcny(input_bound, output_bound)
         self._output_bound = output_bound
         self._input_bound = input_bound
@@ -203,6 +221,8 @@ class CappedDeepSeekTransport(httpx.BaseTransport):
             _reject("PILOT_LEDGER_UNAVAILABLE")
 
     def _record(self, event: str, **metadata) -> None:
+        if self._stage:
+            metadata.update(self._stage.audit())
         self._writer.write(json.dumps({"event": event, **metadata}, separators=(",", ":")) + "\n")
         self._writer.flush()
         os.fsync(self._writer.fileno())
@@ -227,7 +247,7 @@ class CappedDeepSeekTransport(httpx.BaseTransport):
                     BudgetErrorCode.MODEL_REQUEST_LIMIT_EXCEEDED, "PILOT_SPEND_LIMIT"
                 ) from None
             try:
-                request, digest, required, output = _admit(request)
+                request, digest, required, output = _admit(request, self._stage)
                 if output != self._output_bound:
                     raise ModelRequestRejected(BudgetErrorCode.MODEL_REQUEST_REJECTED,
                                                "PILOT_REQUEST_REJECTED:MODEL_POLICY")

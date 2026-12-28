@@ -18,7 +18,8 @@ from agent.evaluation.r8_controls import (
 )
 from agent.evaluation.r8_inputs import Work, load_panel, SPECIAL_ROWS
 from agent.evaluation.r8_metrics import Request, Trial, summarize
-from agent.evaluation.r8_native import request_stage, run_native
+from agent.evaluation.model_stage import current_stage
+from agent.evaluation.r8_native import run_native
 from agent.evaluation.trial_spend import MAX_REQUESTS, TRIAL_LIMIT_MICROCNY, SettledTrialTransport
 from agent.runtime import RunConfig, semantic_config_digest
 from agent.runtime.budget import BudgetErrorCode
@@ -32,9 +33,11 @@ def open_transport():
 class _Allowance(httpx.BaseTransport):
     """One serial trial. Remaining money is fixed before opening the transport."""
 
-    def __init__(self, root, remaining):
-        self.cap = SettledTrialTransport(open_transport(), root / "spend",
-                                         r8_limit_microcny=min(remaining, TRIAL_LIMIT_MICROCNY))
+    def __init__(self, root, remaining, config):
+        self.cap = SettledTrialTransport(
+            open_transport(), root / "spend", r8_limit_microcny=min(remaining, TRIAL_LIMIT_MICROCNY),
+            architect_variant=config.architect_variant, expected_output=config.model_max_output_tokens,
+        )
         self.lock = threading.Lock()
         self.calls = []
 
@@ -43,6 +46,9 @@ class _Allowance(httpx.BaseTransport):
 
     def handle_request(self, request):
         with self.lock:
+            stage = current_stage.get()
+            if stage is None:
+                raise ModelRequestRejected(BudgetErrorCode.MODEL_REQUEST_REJECTED, "MISSING_STAGE")
             before = self.cap.summary()
             if before["unknown"] or before["requests"] >= MAX_REQUESTS:
                 raise ModelRequestRejected(BudgetErrorCode.MODEL_REQUEST_LIMIT_EXCEEDED, "R8_LIMIT")
@@ -57,7 +63,7 @@ class _Allowance(httpx.BaseTransport):
                 if reason not in ("stop", "length", "tool_calls", "content_filter", "insufficient_system_resource"):
                     reason = None
                 self.calls.append(Request(usage["prompt_tokens"], usage["completion_tokens"],
-                                          Decimal(cost) / 1_000_000, request_stage.get(), reason, reasoning_tokens(usage)))
+                                          Decimal(cost) / 1_000_000, stage.label, reason, reasoning_tokens(usage)))
                 # Keep private reasoning out of SDK messages and graph checkpoints.
                 if isinstance(choices, list):
                     redacted = False
@@ -75,7 +81,7 @@ class _Allowance(httpx.BaseTransport):
                 return response
             finally:
                 if len(self.calls) < self.cap.summary()["requests"]:
-                    self.calls.append(Request(None, None, None, request_stage.get()))
+                    self.calls.append(Request(None, None, None, stage.label))
 
     def close(self):
         self.cap.close()
@@ -159,6 +165,8 @@ def _run_batch(args, approval, ledger):
             budget_microcny=approval.budget, trial_limit_microcny=TRIAL_LIMIT_MICROCNY,
             panel={p.task_id: dict(base_commit=sha, image=p.image) for p, sha in selected},
         )
+        if base.architect_variant:
+            manifest["policy"].update(base.architect_variant.metadata())
         if base.thinking_mode != "disabled":
             manifest["policy"].update(thinking_mode=base.thinking_mode, max_output_tokens=base.model_max_output_tokens)
         if base.format_retry_limit:
@@ -202,7 +210,7 @@ def _run_batch(args, approval, ledger):
         try:
             if not ledger:
                 root.mkdir()
-            guard = _Allowance(root, left)
+            guard = _Allowance(root, left, base)
             with _environment(), httpx.Client(transport=guard, trust_env=False, follow_redirects=False) as client:
                 rows[i] = run_native(work, base, approval.revision, root, client, rows[i], guard.remaining_requests)
         except Exception:

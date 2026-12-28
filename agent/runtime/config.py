@@ -13,6 +13,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import SecretStr
 
+from agent.runtime.architect_variant import ArchitectVariant
 from agent.config import ModelSettings, model_settings
 from agent.verification.contracts import (
     RepairPolicy,
@@ -127,8 +128,14 @@ class RunConfig:
     local_retry_limit: int = 0
     format_retry_limit: int = 0
     thinking_mode: Literal["disabled", "enabled"] = "disabled"
+    architect_variant: ArchitectVariant | None = None
 
     def __post_init__(self) -> None:
+        if self.architect_variant is not None and (
+            type(self.architect_variant) is not ArchitectVariant or self.thinking_mode != "enabled"
+            or self.model_max_output_tokens != 4096 or self.format_retry_limit or self.local_retry_limit
+        ):
+            raise RunConfigError(RunConfigErrorCode.INVALID_VALUE, "Invalid Architect experiment.")
         if type(self.thinking_mode) is not str or self.thinking_mode not in ("disabled", "enabled"):
             raise RunConfigError(RunConfigErrorCode.INVALID_VALUE, "Invalid thinking_mode.")
         if type(self.format_retry_limit) is not int or self.format_retry_limit not in (0, 1):

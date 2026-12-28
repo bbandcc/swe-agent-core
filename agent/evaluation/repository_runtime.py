@@ -11,12 +11,14 @@ from langchain_core.messages import BaseMessage
 
 from agent.architect.runtime import ArchitectRuntime, InvalidPlanFormat, durable_architect_runtime
 from agent.developer.runtime import DeveloperRuntime, durable_developer_runtime
+from agent.evaluation.model_stage import ARCHITECT_STAGES, EXTRACT, ModelStage, current_stage
 from agent.evaluation.repository_candidate import CandidatePolicy
 from agent.evaluation.repository_scope import MAX_SCOPE_BYTES, inject_repository_scope
 from agent.evaluation.repository_plan import validate_repository_plan
 from agent.evaluation.repository_context import (
     ContextBudgetError, file_window_start, load_structure, project_research_context, research_tools,
 )
+from agent.runtime.architect_variant import ArchitectVariant
 from agent.runtime.budget import BudgetErrorCode
 from agent.runtime.calls import capture_model_exception
 from agent.runtime.config import ModelRetryPolicy
@@ -123,7 +125,7 @@ def _feedback_view(feedback: dict) -> str:
     return compact(view)
 
 
-def _view(values: dict, thinking_mode: str) -> dict:
+def _view(values: dict, thinking_mode: str, *, compact_evidence=False) -> dict:
     projected = dict(values)
     feedback = values.get("verification_feedback")
     if feedback and ("baseline_results" in feedback or "post_results" in feedback):
@@ -172,7 +174,9 @@ def _view(values: dict, thinking_mode: str) -> dict:
         architect_history = key in ("implementation_research_scratchpad", "research_findings")
         limit = remaining if architect_history else min(HISTORY_BYTES, remaining)
         try:
-            projected[key] = project_research_context(messages, max_bytes=limit, thinking_mode=thinking_mode)
+            projected[key] = project_research_context(
+                messages, max_bytes=limit, thinking_mode=thinking_mode,
+                compact_evidence=architect_history and compact_evidence)
         except ContextBudgetError:
             if not architect_history or "codebase_structure" not in values:
                 raise
@@ -180,7 +184,8 @@ def _view(values: dict, thinking_mode: str) -> dict:
             # Keep the entire bounded scope header and explicit excerpt metadata.
             projected["codebase_structure"] = _excerpt(values["codebase_structure"], MAX_SCOPE_BYTES, "TREE")
             remaining = MAX_VALUES_BYTES - encoded_size() + 2
-            projected[key] = project_research_context(messages, max_bytes=remaining, thinking_mode=thinking_mode)
+            projected[key] = project_research_context(
+                messages, max_bytes=remaining, thinking_mode=thinking_mode, compact_evidence=compact_evidence)
     if encoded_size() > MAX_VALUES_BYTES:
         raise ContextBudgetError("Combined runtime inputs exceed the model-view budget.")
     return projected
@@ -190,7 +195,8 @@ def build_repository_runtimes(settings, workspace_root: Path, *, model_factory,
                               policy: CandidatePolicy = CandidatePolicy(), pricing=None,
                               secret_filter=None, access_policy: WorkspaceAccessPolicy | None = None,
                               model_request_timeout_seconds: float = 45.0, json_plan: bool = False,
-                              max_output_tokens: int = 2048, thinking_mode: str = "disabled") -> RepositoryRuntimes:
+                              max_output_tokens: int = 2048, thinking_mode: str = "disabled",
+                              architect_variant: ArchitectVariant | None = None) -> RepositoryRuntimes:
     """Create lazy model seams; caller supplies the final guarded HTTP client.
 
     Partial views affect only model inputs; S1 receives the original working
@@ -199,6 +205,8 @@ def build_repository_runtimes(settings, workspace_root: Path, *, model_factory,
     """
     if type(max_output_tokens) is not int or max_output_tokens not in (2048, 4096):
         raise ValueError("Invalid repository output allowance.")
+    if architect_variant is not None and thinking_mode != "enabled":
+        raise ValueError("Invalid repository Architect experiment.")
     if type(policy) is not CandidatePolicy:
         raise ValueError("An independent candidate policy is required.")
     if (type(model_request_timeout_seconds) not in (int, float)
@@ -212,23 +220,30 @@ def build_repository_runtimes(settings, workspace_root: Path, *, model_factory,
         with workspace_root_scope(workspace_root, access_policy=access):
             return _excerpt(load_structure(), TREE_VIEW_BYTES, "TREE")
     def factory(*args, **kwargs):
-        if kwargs.get("max_retries") != 0 or kwargs.get("max_output_tokens") != max_output_tokens:
+        stage = current_stage.get()
+        if stage is None or stage.variant is not architect_variant:
+            raise ValueError("Missing or inconsistent repository stage")
+        expected = stage.limit if architect_variant else max_output_tokens
+        if kwargs.get("max_retries") != 0 or kwargs.get("max_output_tokens") != expected:
             raise ValueError("Repository research has no provider retries or changed output allowance.")
         return model_factory(*args, **kwargs)
     common = dict(model_factory=factory, research_tools=tools, load_codebase_structure=structure,
                   model_request_timeout_seconds=model_request_timeout_seconds,
                   model_retry_policy=ModelRetryPolicy(max_attempts=1))
-    architect = durable_architect_runtime(settings, max_output_tokens, pricing, json_plan=json_plan, **common)
+    architect = durable_architect_runtime(settings, max_output_tokens, pricing, json_plan=json_plan,
+                                          architect_variant=architect_variant, **common)
     developer = durable_developer_runtime(settings, max_output_tokens, pricing, workspace_root=workspace_root,
         secret_filter=secret_filter, access_policy=access, **common)
-    def guarded(call, *, validate_plan=False):
+    def guarded(call, name):
+        validate_plan = name == EXTRACT
         def invoke(values):
             try:
                 if validate_plan and json_plan:
                     # Keep the graph's correction signal without carrying the generated schema.
                     retry = "\nRegenerate a valid plan." if "\nRegenerate " in values["output_format"] else ""
                     values = {**values, "output_format": _PLAN_FORMAT + retry}
-                projected = _view(inject_repository_scope(values, policy, access), thinking_mode)
+                projected = _view(inject_repository_scope(values, policy, access), thinking_mode,
+                                  compact_evidence=architect_variant is ArchitectVariant.EVIDENCE)
             except (ContextBudgetError, TypeError, ValueError, UnicodeError) as error:
                 reason = _INPUT_REFUSALS.get(str(error), "INVALID_MODEL_VIEW")
                 return replace(capture_model_exception(BudgetErrorCode.MODEL_REQUEST_REJECTED),
@@ -245,9 +260,12 @@ def build_repository_runtimes(settings, workspace_root: Path, *, model_factory,
                     return replace(response, value=None, error=reason,
                         error_code=BudgetErrorCode.MODEL_OUTPUT_INVALID)
             return response
-        return invoke
-    architect = replace(architect, **{name: guarded(getattr(architect, name), validate_plan=name == "extract_implementation_plan")
-        for name in ("plan_next_step", "check_research_step", "conduct_research", "extract_implementation_plan")})
-    developer = replace(developer, **{name: guarded(getattr(developer, name))
-        for name in ("research_atomic_task", "propose_existing_file_edit", "propose_new_file")})
+        return ModelStage(name, architect_variant).wrap(invoke)
+
+    architect = replace(architect, **{name: guarded(getattr(architect, name), name) for name in ARCHITECT_STAGES})
+    developer = replace(
+        developer, research_atomic_task=guarded(developer.research_atomic_task, "research"),
+        propose_existing_file_edit=guarded(developer.propose_existing_file_edit, "edit"),
+        propose_new_file=guarded(developer.propose_new_file, "edit"),
+    )
     return RepositoryRuntimes(architect, developer, tools, structure, access)

@@ -41,6 +41,8 @@ def _semantic_config_payload(config: RunConfig) -> dict[str, Any]:
         }
     # Omit defaults to preserve existing v7 checkpoint identities byte for byte.
     options = {}
+    if config.architect_variant:
+        options.update(config.architect_variant.metadata())
     if config.thinking_mode != "disabled":
         options["thinking_mode"] = config.thinking_mode
     if config.last_n_observations is not None:

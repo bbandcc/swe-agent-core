@@ -128,7 +128,7 @@ class Trial:
 
 def _stage_usage(calls):
     usage = {}
-    for stage in ("architect", "research", "edit"):
+    for stage in dict.fromkeys(["architect", "research", "edit", *(c.stage for c in calls)]):
         group = [c for c in calls if c.stage == stage]
         usage[stage] = dict(
             requests=len(group),

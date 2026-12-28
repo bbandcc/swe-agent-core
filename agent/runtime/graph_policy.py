@@ -16,6 +16,8 @@ def bind_graph_runtimes(
     default_rounds: int | None = None,
 ) -> tuple[ArchitectRuntime, DeveloperRuntime]:
     """Defaults inherit RunConfig. Explicit overrides must match it exactly."""
+    if architect.architect_variant is not config.architect_variant:
+        raise ValueError("Architect experiment differs from RunConfig")
     rounds = configured_round_limit(architect, config, default=default_rounds)
     window = config.last_n_observations
     for runtime in (architect, developer):

@@ -60,6 +60,19 @@ Architect 和 Developer 将 SDK 的 `LengthFinishReasonError` 和返回消息的
 
 放行前按原所有者令牌、身份和期限核对磁盘租约，并将 SQLite 末条 checkpoint、RunRecord 的身份、配置、预算和终态与本次运行交叉核对。Architect 在基线前失败可以没有观察；已有一次基线观察时仍须绑定原始收据。证据一致才记录 `CLEANED/owner_sealed`。缺证或最终文件指纹读取失败时保留原失败原因，在 `audit_issues` 中记录问题并停机。已封口的受控失败仍计入分母，后续题继续执行原准入检查。离线回归见 [截断测试](../tests/evaluation/test_r8_truncation.py) 和 [终态故障注入](../tests/evaluation/test_r8_terminal.py)。
 
+### Architect 单变量实验（默认关闭）
+
+`scripts/r8_ablation.py --dry-run --arm C10` 可离线查看策略。默认仍为 C0。C7–C10 分别与 C6 对照，均开启思考，不增加重试。原有已结算计划格式错误仍允许一次纠正，截断不纠正。每题最多 20 请求、200000 微元，四题总上限 800000 微元。合成测试仅验证机制，真实截断率和解决率待评估。
+
+| 档位 | 唯一变化 |
+| --- | --- |
+| C7 | 假设检查只判断相关性、是否重复并给简短理由。 |
+| C8 | 精简计划提示，保留原 JSON 契约、路径、符号和定位证据要求。缺证不得猜测或宣称已完成。 |
+| C9 | 仅压缩 Architect 的工具视图。搜索结果与文本镜像完全相同时保留结构化结果。读取按路径、视图、版本、总字节数分组，核对哈希和实际重叠字节，较早片段可引用较新完整页。保留调用、定位、截断和不可信标记。原始记录和 Developer 输入策略不变。 |
+| C10 | 仅计划提取上限 6144，其余 4096。启跑按最坏请求预留 147456 微元。阶段由代码绑定，工厂、请求和结算按同一阶段核对。 |
+
+新档位按 Architect 节点名报告用量，Developer 沿用 research/edit。历史档位保留 architect 汇总和原语义摘要。截断依旧失败，费用未知仍停批。离线用例见 [图与请求](../tests/evaluation/test_r10_architect.py)、[证据投影](../tests/evaluation/test_r10_evidence.py) 和 [预算边界](../tests/evaluation/test_r10_spend.py)。
+
 ### R7 配置与 v7 语义摘要兼容性
 
 `d4d50f2` 将四个开关统一纳入 `RunConfig`。通用持久化图、原生图、仓库图、Pilot 和 SWE-bench 图通过 `bind_graph_runtimes` 绑定 Architect 与 Developer 参数，并将 `repair_policy` 传入验证流程。原生图默认研究 1 轮，其余图默认不另设研究轮次上限。显式轮次为 1–4，局部重试为 0–2，仍受总预算约束。
