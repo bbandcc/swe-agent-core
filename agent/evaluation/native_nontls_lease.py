@@ -191,6 +191,20 @@ def terminal_owner_is_sealed(lease,*,pins,token=None):
         and all(row.get('removed') is True for row in containers))
 
 
+def terminal_journal_matches(lease, *, directory, pins, owner, deadlines, token):
+    """Read the final journal under lock and bind it to the original runner."""
+    if pins is XARRAY4493:
+        token = _XARRAY_TERMINAL_SEALED
+    directory = ordinary(directory, pins=pins)
+    with _lock(directory / 'lease-owner.lock'):
+        persisted = _read(directory, pins)
+        return (token is not None and lease.get('_active') is False
+                and terminal_owner_is_sealed(lease, pins=pins, token=token)
+                and persisted.get('terminal_seal') == lease['terminal_seal']
+                and persisted['owner'] == lease['owner'] == owner
+                and (persisted['deadline'], persisted['cleanup_deadline']) == lease['_deadlines'] == deadlines)
+
+
 def seal_xarray4493(lease):
     """Seal this active owner's cleanup before graph END; never renew execution.
 
@@ -334,7 +348,14 @@ def lease_owner(directory,*,pins,timeout_seconds=300,execution_deadline=None):
             finally:lease['_active']=False
 
 
-def recover(directory,*,pins,timeout_seconds=30):
+def recovery_confirmed(report):
+    """No restart authority, no pending issues, and confirmed cleanup are all required."""
+    return (type(report) is dict and report.get("status") == "CLEANED"
+            and report.get("cleanup_complete") is True and report.get("restart_permitted") is False
+            and report.get("issues") == [])
+
+
+def recover(directory,*,pins,timeout_seconds=30,expected_terminal_seal=None):
     """A fresh cleanup horizon never renews execution or grants replay."""
     pins=canonical_pins(pins)
     if type(timeout_seconds) not in (int,float) or not math.isfinite(timeout_seconds) or not 0<timeout_seconds<=60:
@@ -342,6 +363,12 @@ def recover(directory,*,pins,timeout_seconds=30):
     try:
         directory=ordinary(directory,pins=pins)
         with _lock(directory/'lease-owner.lock'):
-            return _cleanup(_read(directory,pins),time.monotonic()+timeout_seconds,pins)
+            lease=_read(directory,pins)
+            report=_cleanup(lease,time.monotonic()+timeout_seconds,pins)
+            # Always attempt recovery. Ordinary cleanup cannot replace the original owner's seal.
+            if expected_terminal_seal is not None and lease.get('terminal_seal')!=expected_terminal_seal:
+                report.update(status='UNKNOWN',cleanup_complete=False)
+                report['issues'].append('terminal_seal_mismatch')
+            return report
     except BlockingIOError:return {'status':'OWNER_ACTIVE','cleanup_complete':False,'restart_permitted':False,'issues':['owner_active']}
     except Exception as error:return {'status':'UNKNOWN','cleanup_complete':False,'restart_permitted':False,'issues':[type(error).__name__]}

@@ -1,17 +1,14 @@
 """One native attempt series. No admission or grading shortcuts for feedback arms."""
 
 from collections import Counter
-from contextlib import closing
 from contextvars import ContextVar
 from dataclasses import replace
 import shutil
-import sqlite3
 from time import monotonic
 from uuid import uuid4
 
 from langchain_core.messages import HumanMessage
 from langchain_deepseek import ChatDeepSeek
-from langgraph.checkpoint.sqlite import SqliteSaver
 
 from agent.evaluation import native_nontls_lease as ownership
 from agent.evaluation.native_flask5063.candidate import member_spec
@@ -24,11 +21,11 @@ from agent.evaluation.native_generic_candidate import prepare_generic_candidate
 from agent.evaluation.native_generic_runner import GenericNoTlsNativeRunner, reviewed_runner_profile_for_task
 from agent.evaluation.native_graph import native_graph_factory
 from agent.evaluation.r8_metrics import Case, MeasuredEditor
+from agent.evaluation.r8_terminal import terminal_audit
 from agent.evaluation.repository_observer import tree_fingerprint
 from agent.evaluation.repository_runtime import build_repository_runtimes
 from agent.outcome import WorkflowOutcome
 from agent.runtime import RunIdentity, StartRequest, WorkspaceIdentity, semantic_config_digest
-from agent.runtime.checkpointing import checkpoint_serializer
 from agent.runtime.durable import DurableRunStatus, start_run
 from agent.runtime.trajectory import JsonlEventSink
 
@@ -71,26 +68,6 @@ def _dependencies(config, policy, client, edits, breakdown, remaining_requests):
     return replace(dependencies, developer=developer)
 
 
-def _checkpoint(runtime, identity, state):
-    uri = (runtime / "checkpoints.sqlite").as_uri() + "?mode=ro"
-    with closing(sqlite3.connect(uri, uri=True)) as db:
-        saver = SqliteSaver(db, serde=checkpoint_serializer())
-        cp = saver.get_tuple({"configurable": {"thread_id": identity.thread_id}})
-        if not cp or db.execute("PRAGMA integrity_check").fetchone() != ("ok",):
-            return False
-        saved = cp.checkpoint["channel_values"]
-        # MsgPack restores tuple channels as lists, including nested failure signatures.
-        def canonical(value):
-            if type(value) in (tuple, list):
-                return tuple(canonical(item) for item in value)
-            return value
-
-        return all(canonical(saved.get(k)) == canonical(state.get(k)) for k in (
-            "native_resource_seal", "verification_attempts", "repair_attempts",
-            "repair_failure_signatures", "repair_patch_digests", "applied_repair_policy", "outcome",
-        ))
-
-
 def _cases(ids, observations):
     before = dict(observations[0].parsed.cases) if observations else {}
     after = dict(observations[-1].parsed.cases) if len(observations) > 1 else {}
@@ -122,6 +99,17 @@ def _runner(work, materials, profile, identity, model_sha, **roots):
     )
 
 
+def _recover(owner, pins, seal):
+    """Recovery cannot grant a terminal seal or replace an earlier graph failure."""
+    try:
+        report = ownership.recover(owner, pins=pins, expected_terminal_seal=seal) if owner.exists() else {}
+        if ownership.recovery_confirmed(report):
+            return ()
+        return ("native_recovery_unconfirmed",)
+    except Exception:
+        return ("native_recovery_failed",)
+
+
 def run_native(work, base, revision, root, client, trial, remaining_requests):
     task = work.task
     profile = reviewed_runner_profile_for_task(task)
@@ -145,6 +133,8 @@ def run_native(work, base, revision, root, client, trial, remaining_requests):
                                               material_archive=materials.archive)
     else:
         owner_context = ownership.lease_owner(owner, pins=pins, timeout_seconds=pins.lease_limit_seconds)
+    result = ready = seal = None
+    issues = ()
     try:
         with owner_context as lease:
             runner = _runner(
@@ -163,33 +153,46 @@ def run_native(work, base, revision, root, client, trial, remaining_requests):
                 graph_factory=native_graph_factory(runner, identity, sink, deps), event_sink=sink,
             )
             end = monotonic()
+            if ownership.terminal_owner_is_sealed(lease, pins=pins):
+                seal = dict(lease["terminal_seal"])
+            else:
+                issues = ("native_owner_unsealed",)
+    except Exception:
+        if result is None:
+            issues = ("native_graph_failed" if ready is not None else "native_setup_failed",)
+        else:
+            issues += ("native_owner_exit_failed",)
     finally:
-        recovery = ownership.recover(owner, pins=pins) if owner.exists() else {}
+        issues += _recover(owner, pins, seal)
 
+    if result is None:
+        return replace(trial, state="started", reason="native_execution_failed",
+                       cleanup="UNKNOWN", audit_issues=issues, seconds={"failed": monotonic()-start})
     state = result.state or {}
-    audit = runner.bind_attempts(result, runtime_root=runtime)
+    try:
+        final_sha = tree_fingerprint(generation, max_entries=limit)
+    except Exception:
+        final_sha = ""
+        issues += ("native_final_fingerprint_failed",)
+    audit, audit_issues = terminal_audit(runner, result, config, request, pins, issues)
     observations = tuple(runner.native_attempts) if special else runner.observed_attempts
     if pins is FLASK5063:
         task = member_spec(task)
-    seal = state.get("native_resource_seal")
-    persisted = _checkpoint(runtime, identity, state)
-    cleaned = (persisted and seal == dict(profile=pins.key, status="CLEANED", code="owner_sealed")
-               and recovery.get("status") == "CLEANED" and recovery.get("cleanup_complete") is True
-               and recovery.get("restart_permitted") is False)
+    cleaned = audit is not None
     checked = observations[-1].identity.source_sha256 if len(observations) > 1 else ""
-    accepted = getattr(state.get("acceptance"), "accepted", False) is True
-    audited = (audit.resolved and result.repair_policy is config.repair_policy
+    accepted = cleaned and getattr(state.get("acceptance"), "accepted", False) is True
+    audited = (cleaned and audit.resolved and result.repair_policy is config.repair_policy
                and len(audit.bindings) == len(observations) == 2 + state.get("repair_attempts", 0)
                and audit.bindings[-1].source_sha256 == checked)
     return replace(
         trial, state="finished", run_config_digest=request.run_config_digest,
         graph_completed=result.status is DurableRunStatus.COMPLETED
                         and state.get("outcome") is WorkflowOutcome.COMPLETED,
-        accepted=accepted, audited=audited, audit_issues=tuple(audit.issues),
+        accepted=accepted, audited=audited, audit_issues=audit_issues,
         reason=result.error_code or result.status.value,
         infra_error="native_verification_error" if len(observations) < 2 and not result.error_code else "",
         cleanup="CLEANED" if cleaned else "UNKNOWN", seal="owner_sealed" if cleaned else "",
-        checked_sha256=checked, final_sha256=tree_fingerprint(generation, max_entries=limit),
+        checked_sha256=checked, final_sha256=final_sha,
         expected_f2p=task.fail_to_pass, expected_p2p=task.pass_to_pass,
         f2p=_cases(task.fail_to_pass, observations), p2p=_cases(task.pass_to_pass, observations),
         edit_breakdown=dict(breakdown), edits=tuple(edits.values()), repairs=state.get("repair_attempts", 0),

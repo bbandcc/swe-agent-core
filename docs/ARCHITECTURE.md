@@ -54,6 +54,12 @@ flowchart TD
 
 ---
 
+### 截断与清理证据
+
+Architect 和 Developer 将 SDK 的 `LengthFinishReasonError` 和返回消息的 `finish_reason=length` 统一记为 `model_output_truncated`。当前题失败，不执行工具、不应用截断编辑、不触发格式纠错。传输层按原请求结算一次，推理 token 已含在输出中。无法核实费用时保留预留并停止批次。
+
+放行前按原所有者令牌、身份和期限核对磁盘租约，并将 SQLite 末条 checkpoint、RunRecord 的身份、配置、预算和终态与本次运行交叉核对。Architect 在基线前失败可以没有观察；已有一次基线观察时仍须绑定原始收据。证据一致才记录 `CLEANED/owner_sealed`。缺证或最终文件指纹读取失败时保留原失败原因，在 `audit_issues` 中记录问题并停机。已封口的受控失败仍计入分母，后续题继续执行原准入检查。离线回归见 [截断测试](../tests/evaluation/test_r8_truncation.py) 和 [终态故障注入](../tests/evaluation/test_r8_terminal.py)。
+
 ### R7 配置与 v7 语义摘要兼容性
 
 `d4d50f2` 将四个开关统一纳入 `RunConfig`。通用持久化图、原生图、仓库图、Pilot 和 SWE-bench 图通过 `bind_graph_runtimes` 绑定 Architect 与 Developer 参数，并将 `repair_policy` 传入验证流程。原生图默认研究 1 轮，其余图默认不另设研究轮次上限。显式轮次为 1–4，局部重试为 0–2，仍受总预算约束。
@@ -102,7 +108,7 @@ uv sync --locked
 # 2. 零 API Key 确定性 S1 事务演示（4 场景：两阶段原子提交 / 过期哈希 / 歧义匹配 / 净零 NOOP）
 uv run --locked python -m scripts.demo_s1_editor
 
-# 3. 完整支持套件（177 目标）与静态编译门禁
+# 3. 完整支持套件（179 目标）与静态编译门禁
 uv run --locked python -m tests.test_s5d2_ci_contract --suite unittest
 uv run --locked python -m tests.test_s5d2_ci_contract --suite pytest
 uv run --locked python -m unittest tests.test_s5d1_installation

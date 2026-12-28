@@ -81,8 +81,16 @@ def bind_native_receipts(result, *, spec, runtime_root, configured_runtime_root,
     a data audit, not a replacement for the runner/SQLite integration control.
     """
     try:
+        state = result.state or {}
+        acceptance = state.get('acceptance')
+        accepted = type(acceptance) is AcceptanceResult and acceptance.accepted is True
+        if (native_attempts == () and not receipts and not state.get('verification_attempts')
+                and result.status is DurableRunStatus.FAILED and state.get('outcome') is WorkflowOutcome.FAILED
+                and state.get('runtime_error_code') and not accepted):
+            # Architect can terminate before baseline. There are no native results to grade.
+            return NativeReceiptAudit(False, ('no_native_attempts',))
         if (type(spec) is not NativeTaskSpec or type(native_attempts) is not tuple
-                or not 2 <= len(native_attempts) <= 4
+                or not 1 <= len(native_attempts) <= 4
                 or any(type(a) is not NativeAttemptResult for a in native_attempts)
                 or type(expected_environment_sha256) is not str
                 or not re.fullmatch('[a-f0-9]{64}',expected_environment_sha256)
@@ -98,13 +106,10 @@ def bind_native_receipts(result, *, spec, runtime_root, configured_runtime_root,
         if (len(mapping)!=len(case_mapping) or set(mapping)!=set(roster)
                 or len(set(mapping.values()))!=len(mapping)):
             return NativeReceiptAudit(False,('case_mapping_invalid',))
-        state = result.state or {}
-        acceptance = state.get('acceptance')
-        if (result.status is not DurableRunStatus.COMPLETED
+        if accepted and (len(native_attempts) < 2 or result.status is not DurableRunStatus.COMPLETED
                 or state.get('outcome') is not WorkflowOutcome.COMPLETED
-                or state.get('verification_status') not in (VerificationStatus.IMPROVED,VerificationStatus.VERIFIED)
-                or type(acceptance) is not AcceptanceResult or acceptance.accepted is not True):
-            return NativeReceiptAudit(False,('graph_outcome_not_accepted',))
+                or state.get('verification_status') not in (VerificationStatus.IMPROVED, VerificationStatus.VERIFIED)):
+            return NativeReceiptAudit(False, ('invalid_native_acceptance',))
         original = bind_attempt_receipts(result,runtime_root=runtime_root,
             configured_runtime_root=configured_runtime_root,generation_root=generation_root,
             receipts=receipts,source_reader=source_reader,receipt_prefix=receipt_prefix)
@@ -116,12 +121,12 @@ def bind_native_receipts(result, *, spec, runtime_root, configured_runtime_root,
         policy = result.repair_policy
         default = RepairPolicy.REGRESSION_ONLY.value
         if (type(policy) is not RepairPolicy
-                or state.get('applied_repair_policy', default) != policy.value
+                or state.get('applied_repair_policy', policy.value if not accepted else default) != policy.value
                 or (record.budget or {}).get('repair_policy', default) != policy.value):
             return NativeReceiptAudit(False, ('repair_policy_mismatch',))
         if (record.workflow_outcome!=state['outcome'].value
                 or record.verification_status!=state['verification_status'].value
-                or record.error_code is not None or result.error_code is not None):
+                or record.error_code != result.error_code or (accepted and result.error_code is not None)):
             return NativeReceiptAudit(False,('original_record_outcome_mismatch',))
         observed = {a.identity.attempt_id:a for a in native_attempts}
         if (len(observed)!=len(native_attempts)
@@ -131,7 +136,10 @@ def bind_native_receipts(result, *, spec, runtime_root, configured_runtime_root,
         ordered = sorted(original,key=lambda v:(v['phase']!='baseline',v['repair_attempt']))
         repair_count = state.get('repair_attempts')
         if (type(repair_count) is not int or not 0 <= repair_count <= 2
-                or repair_count != ordered[-1]['repair_attempt']):
+                or len(ordered) != repair_count + 2 and accepted
+                or len(ordered) not in (repair_count + 1, repair_count + 2)
+                or [(v['phase'], v['repair_attempt']) for v in ordered]
+                   != [('baseline', 0)] + [('post', i) for i in range(len(ordered) - 1)]):
             return NativeReceiptAudit(False,('original_repair_count_mismatch',))
         bindings, evidence, summaries = [], [], []
         for item in ordered:
@@ -155,6 +163,8 @@ def bind_native_receipts(result, *, spec, runtime_root, configured_runtime_root,
                 item['phase'],item['repair_attempt'],identity.source_sha256))
             evidence.append(native)
             summaries.append(summary)
+        if not accepted:
+            return NativeReceiptAudit(False, ('graph_outcome_not_accepted',), tuple(bindings))
         baseline, post = (summaries[0],), (summaries[-1],)
         feedback = policy is RepairPolicy.BOUNDED_F2P_FEEDBACK
         if feedback and not _feedback_history(state, record, summaries[1:-1]):

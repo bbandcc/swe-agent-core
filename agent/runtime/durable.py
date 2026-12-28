@@ -652,6 +652,7 @@ def _run(
                 base_result = DurableRunResult(
                     DurableRunStatus.FAILED,
                     state=result,
+                    repair_policy=config.repair_policy,
                     error_code=code,
                     message=secret_filter.redact_text(
                         str(result.get("runtime_message", ""))
@@ -907,7 +908,7 @@ def _finish_audit(
             workflow_outcome=_state_value(result.state, "outcome"),
             verification_status=_state_value(result.state, "verification_status"),
             error_code=terminal_code,
-            budget=_budget_record(result.state, config.repair_policy),
+            budget=budget_record(result.state, config.repair_policy),
             started_at=started_at,
             finished_at=finished_at,
             last_event_sequence=getattr(sink, "last_sequence", append.sequence),
@@ -985,7 +986,7 @@ def _state_value(state: Mapping[str, Any] | None, key: str) -> str | None:
     return value.value if isinstance(value, Enum) else (str(value) if value is not None else None)
 
 
-def _budget_record(state: Mapping[str, Any] | None, policy: RepairPolicy) -> dict[str, Any] | None:
+def budget_record(state: Mapping[str, Any] | None, policy: RepairPolicy) -> dict[str, Any] | None:
     if not isinstance(state, Mapping):
         return None
     budget = state.get("budget")

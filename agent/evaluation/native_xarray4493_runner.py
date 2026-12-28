@@ -229,13 +229,19 @@ class NativeXarray4493Runner:
                 or self.lease.get('creation_unknown') or self.lease.get('creation_in_flight')
                 or self.lease.get('_deadlines')!=self._deadlines
                 or runner_identity(execution_deadline=self._end)!=self._code
-                or recover_xarray4493(self.owner_root)['status']!='CLEANED'):
+                or not ownership.recovery_confirmed(recover_xarray4493(self.owner_root))):
             raise ValueError('Global Xarray cleanup or source audit incomplete')
         return bind_native_receipts(result,spec=self.task,runtime_root=runtime_root,
             configured_runtime_root=self.runtime_root,generation_root=self.generation_root,
             receipts=self.receipts,native_attempts=tuple(self.native_attempts),source_reader=self._source,
             receipt_prefix='native_receipt=',case_mapping=self.case_mapping,expected_image=profile.IMAGE,
             expected_environment_sha256=self.environment_sha)
+
+    def terminal_journal_matches(self) -> bool:
+        return ownership.terminal_journal_matches(
+            self.lease, directory=self.owner_root, pins=XARRAY4493, owner=self._owner,
+            deadlines=self._deadlines, token=None,
+        )
 
     def finalize_resources(self):
         """Close this original active owner before durable graph END, without replay."""

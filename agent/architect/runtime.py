@@ -17,10 +17,9 @@ from agent.config import ModelSettings
 from agent.runtime.budget import BudgetErrorCode
 from agent.runtime.calls import (
     ModelCallResult,
-    capture_model_exception,
     capture_model_failure,
     capture_model_result,
-    classify_model_exception,
+    invoke_model,
 )
 from agent.runtime.config import (
     DEFAULT_MODEL_REQUEST_TIMEOUT_SECONDS,
@@ -166,20 +165,11 @@ def durable_architect_runtime(
             max_retries=retry_policy.max_attempts - 1,
         )
 
-    def invoke_model(call):
-        try:
-            return call()
-        except Exception as error:
-            error_code = classify_model_exception(error)
-            if error_code is None:
-                raise
-            return capture_model_exception(error_code)
-
     def invoke_structured(prompt, schema, values):
         runnable = prompt | model_for(values).with_structured_output(
             schema, include_raw=True
         )
-        result = invoke_model(lambda: runnable.invoke(values))
+        result = invoke_model(pricing, lambda: runnable.invoke(values))
         if isinstance(result, ModelCallResult):
             return result
         if result.get("parsing_error") is not None or result.get("parsed") is None:
@@ -195,7 +185,7 @@ def durable_architect_runtime(
         if json_plan:
             model = model.bind(response_format={"type": "json_object"})
         runnable = extract_prompt | model
-        raw = invoke_model(lambda: runnable.invoke(values))
+        raw = invoke_model(pricing, lambda: runnable.invoke(values))
         if isinstance(raw, ModelCallResult):
             return raw
         try:
@@ -216,7 +206,7 @@ def durable_architect_runtime(
         runnable = research_prompt | model_for(values).bind_tools(
             list(tools)
         )
-        raw = invoke_model(lambda: runnable.invoke(values))
+        raw = invoke_model(pricing, lambda: runnable.invoke(values))
         if isinstance(raw, ModelCallResult):
             return raw
         return capture_model_result(raw, raw, pricing)

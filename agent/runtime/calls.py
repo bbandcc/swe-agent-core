@@ -5,9 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, ROUND_CEILING
-from typing import Generic, TypeVar
+from typing import Callable, Generic, TypeVar
 
 import httpx
 from langchain_core.messages import AIMessage
@@ -77,6 +77,40 @@ class ModelCallResult(Generic[T]):
             raise ValueError("error_code must be BudgetErrorCode or None.")
 
 
+def invoke_model(pricing: TokenPricing | None, call: Callable[[], T]) -> T | ModelCallResult[None]:
+    """Handle both SDK parsing failures and returned messages before application parsing."""
+    try:
+        result = call()
+    except Exception as error:
+        import openai
+
+        code = classify_model_exception(error)
+        if code is None:
+            raise
+        failure = capture_model_exception(code)
+        if isinstance(error, openai.LengthFinishReasonError):
+            usage = error.completion.usage
+            details = getattr(usage, "completion_tokens_details", None)
+            measurement = _measure({
+                "input_tokens": getattr(usage, "prompt_tokens", None),
+                "output_tokens": getattr(usage, "completion_tokens", None),
+                "total_tokens": getattr(usage, "total_tokens", None),
+                "output_token_details": {"reasoning": getattr(details, "reasoning_tokens", None)},
+                "reasoning_tokens": getattr(usage, "reasoning_tokens", None),
+            }, pricing)
+            return replace(failure, usage=measurement)
+        return failure
+
+    raw = result.get("raw") if isinstance(result, dict) else result
+    if isinstance(raw, AIMessage) and (
+        raw.response_metadata.get("finish_reason") == "length"
+        or raw.response_metadata.get("stop_reason") == "max_tokens"
+    ):
+        code = BudgetErrorCode.MODEL_OUTPUT_TRUNCATED
+        return ModelCallResult(None, measure_usage(raw, pricing), _response_digest(raw), code.value, code)
+    return result
+
+
 def capture_model_result(
     value: T,
     raw_message: AIMessage,
@@ -112,6 +146,7 @@ def capture_model_exception(
     if not isinstance(error_code, BudgetErrorCode) or error_code not in {
         BudgetErrorCode.MODEL_REQUEST_TIMEOUT,
         BudgetErrorCode.MODEL_TRANSPORT_ERROR,
+        BudgetErrorCode.MODEL_OUTPUT_TRUNCATED,
     } | _LOCAL_REJECTIONS:
         raise ValueError("error_code must identify a classified model failure.")
     response_digest = hashlib.sha256(
@@ -128,10 +163,13 @@ def capture_model_exception(
 
 
 def classify_model_exception(error: BaseException) -> BudgetErrorCode | None:
-    """Classify provider timeout, transport and HTTP failures without raw text."""
+    """Classify provider failures without raw text."""
     import anthropic
     import httpx
     import openai
+
+    if isinstance(error, openai.LengthFinishReasonError):
+        return BudgetErrorCode.MODEL_OUTPUT_TRUNCATED
 
     # SDKs wrap local transport exceptions with APIConnectionError from err.
     # Follow only these explicit wrappers, never arbitrary context or text.
@@ -176,10 +214,42 @@ def measure_usage(
     pricing: TokenPricing | None,
 ) -> UsageMeasurement:
     metadata = message.usage_metadata or {}
+    if "token_usage" in message.response_metadata:
+        # SDK normalization can substitute zero for a missing wire count.
+        raw = message.response_metadata["token_usage"]
+        if not isinstance(raw, dict) or any(
+            _token_value(raw.get(wire)) is None or raw[wire] != metadata.get(normalized)
+            for wire, normalized in (("prompt_tokens", "input_tokens"), ("completion_tokens", "output_tokens"))
+        ):
+            return UsageMeasurement(UsageStatus.UNKNOWN)
+        total = raw.get("total_tokens")
+        if total is not None and (_token_value(total) is None or total != raw["prompt_tokens"] + raw["completion_tokens"]):
+            return UsageMeasurement(UsageStatus.UNKNOWN)
+        details = raw.get("completion_tokens_details")
+        if details is not None and not isinstance(details, dict):
+            return UsageMeasurement(UsageStatus.UNKNOWN)
+        wire_counts = (raw.get("reasoning_tokens"), (details or {}).get("reasoning_tokens"))
+        return _measure(metadata, pricing, wire_counts)
+    return _measure(metadata, pricing)
+
+
+def _measure(metadata: dict, pricing: TokenPricing | None, wire_counts: tuple = ()) -> UsageMeasurement:
     input_tokens = _token_value(metadata.get("input_tokens"))
     output_tokens = _token_value(metadata.get("output_tokens"))
     total_tokens = _token_value(metadata.get("total_tokens"))
     if input_tokens is None and output_tokens is None and total_tokens is None:
+        return UsageMeasurement(UsageStatus.UNKNOWN)
+    if metadata.get("total_tokens") is not None and total_tokens is None:
+        return UsageMeasurement(UsageStatus.UNKNOWN)
+    if (input_tokens is not None and output_tokens is not None
+            and total_tokens not in (None, input_tokens + output_tokens)):
+        return UsageMeasurement(UsageStatus.UNKNOWN)
+    # Reasoning is already included in output. Conflicting subsets invalidate the estimate.
+    details = metadata.get("output_token_details") or {}
+    if not isinstance(details, dict):
+        return UsageMeasurement(UsageStatus.UNKNOWN)
+    counts = [n for n in (metadata.get("reasoning_tokens"), details.get("reasoning"), *wire_counts) if n is not None]
+    if any(_token_value(n) is None or output_tokens is None or n > output_tokens or n != counts[0] for n in counts):
         return UsageMeasurement(UsageStatus.UNKNOWN)
     if total_tokens is None and input_tokens is not None and output_tokens is not None:
         total_tokens = input_tokens + output_tokens

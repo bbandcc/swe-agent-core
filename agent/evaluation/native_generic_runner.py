@@ -569,7 +569,8 @@ class GenericNoTlsNativeRunner:
                     and self._observed_task.row_sha256 != profile.expected_row_sha256)
                 or expected_image != profile.pins.image):
             raise ValueError(f'{profile.display_name} runner identity changed')
-        if native_nontls_lease.recover(self._owner_root, pins=profile.pins)['status'] != 'CLEANED':
+        recovery = native_nontls_lease.recover(self._owner_root, pins=profile.pins)
+        if not native_nontls_lease.recovery_confirmed(recovery):
             raise ValueError(cleanup_error_message or f'{profile.display_name} resource cleanup unconfirmed')
         return bind_fn(
             result,
@@ -600,6 +601,13 @@ class GenericNoTlsNativeRunner:
             result,
             runtime_root=runtime_root,
             expected_image=profile.pins.image,
+        )
+
+    def terminal_journal_matches(self) -> bool:
+        pins = self._active_profile().pins
+        return native_nontls_lease.terminal_journal_matches(
+            self._lease, directory=self._owner_root, pins=pins, owner=self._owner,
+            deadlines=self._deadlines, token=_PROFILE_SEAL_TOKENS[pins.key],
         )
 
     def finalize_resources(self) -> dict[str, str]:

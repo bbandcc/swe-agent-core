@@ -241,7 +241,7 @@ for name in (
     "agent.evaluation.native_xarray4094", "agent.evaluation.native_graph",
     "agent.evaluation.r8_fixture", "agent.evaluation.r8_metrics",
     "agent.evaluation.r8_controls", "agent.evaluation.r8_inputs",
-    "agent.evaluation.r8_native", "agent.evaluation.r8_runner",
+    "agent.evaluation.r8_native", "agent.evaluation.r8_terminal", "agent.evaluation.r8_runner",
     "agent.common.tool_message_renderer", "agent.architect.graph", "agent.developer.graph",
     "agent.runtime.graph_policy", "agent.runtime.semantics", "agent.runtime.durable",
     "agent.verification.workflow", "agent.graph",

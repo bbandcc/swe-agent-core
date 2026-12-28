@@ -206,9 +206,15 @@ def _run_batch(args, approval, ledger):
             with _environment(), httpx.Client(transport=guard, trust_env=False, follow_redirects=False) as client:
                 rows[i] = run_native(work, base, approval.revision, root, client, rows[i], guard.remaining_requests)
         except Exception:
-            # No provider or environment text may reach the report.
-            rows[i] = replace(rows[i], state="started", reason="native_execution_failed",
-                              cleanup="UNKNOWN", seconds={"failed": monotonic()-started})
+            # Never discard a graph result when the HTTP client or environment exits.
+            if rows[i].state == "scheduled":
+                rows[i] = replace(rows[i], state="started", reason="native_execution_failed",
+                                  cleanup="UNKNOWN", seconds={"failed": monotonic()-started})
+            else:
+                rows[i] = replace(rows[i], cleanup="UNKNOWN", seal="",
+                                  audit_issues=rows[i].audit_issues + ("trial_exit_failed",))
+            stop = "native_execution_failed"
+        if rows[i].state == "started":
             stop = "native_execution_failed"
         spend = dict(known_microcny=0, held_microcny=0, unknown=False)
         if guard is not None:

@@ -75,6 +75,8 @@ SUPPORTED_TARGETS = (
     'tests.evaluation.test_native_r6_profiles',
     'tests.evaluation.test_r8_ablation',
     'tests.evaluation.test_r8_runner',
+    'tests.evaluation.test_r8_truncation',
+    'tests.evaluation.test_r8_terminal',
     'tests.evaluation.test_native_seaborn_container',
     'tests.evaluation.test_native_seaborn_result',
     'tests.evaluation.test_native_seaborn_crash_control',
@@ -276,6 +278,8 @@ class ContinuousIntegrationContractTests(unittest.TestCase):
                        "tests.evaluation.test_native_r6_profiles",
                        "tests.evaluation.test_r8_ablation",
                        "tests.evaluation.test_r8_runner",
+                       "tests.evaluation.test_r8_truncation",
+                       "tests.evaluation.test_r8_terminal",
                        "tests.evaluation.test_native_django_baseline",
                        "tests.test_windows_env_compat"):
             self.assertIn(module, SUPPORTED_TARGETS)

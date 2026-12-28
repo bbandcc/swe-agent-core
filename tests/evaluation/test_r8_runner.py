@@ -16,7 +16,7 @@ from tests.evaluation.test_repository_runtime import invalid_thinking_history
 from tests.evaluation.test_native_r6_profiles import _synthetic_task_and_logs, _make_package_repo
 
 
-class R8RunnerTests(unittest.TestCase):
+class R8Fixture(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.out = self.root / "cohort"
@@ -49,47 +49,6 @@ class R8RunnerTests(unittest.TestCase):
         self.assertNotIn("sk-fixture", json.dumps(report))
         return report
 
-    def test_c6_usage_and_start_reserve(self):
-        self.assertEqual(self.invoke("C6", "0.131071")["reason"], "insufficient_reservation")
-        self.assertFalse(self.out.exists())
-        self.replies = self.panel_replies()
-        self.finish = "length"
-        self.usage = dict(prompt_tokens=50, completion_tokens=20, completion_tokens_details=dict(reasoning_tokens=12))
-        report = self.invoke("C6", "0.131072")
-        self.assertEqual(report["started"], 1, report)
-        self.assertEqual(report["stage_usage"]["edit"]["known_reasoning_tokens"], 12, report)
-        saved = json.loads((self.out / "summary.json").read_bytes())
-        self.assertEqual(saved["known_reasoning_tokens"], 12 * len(self.calls))
-        self.assertEqual(saved["stage_usage"], report["stage_usage"])
-        self.assertEqual(report["stage_usage"]["edit"]["finish_reasons"], {"length": 1})
-        self.assertEqual(report["known_reasoning_tokens"], len(self.calls) * 12)
-        for call in self.calls:
-            data = json.loads(call.content)
-            self.assertEqual((data["thinking"], data["max_tokens"]), ({"type": "enabled"}, 4096))
-        for path in self.out.rglob("*"):
-            if path.is_file():
-                self.assertNotIn(b"private-test-reasoning", path.read_bytes())
-
-    def test_denials_are_pre_dispatch(self):
-        for key, value in (("cache_miss", "1"), ("cache_hit", "0"), ("output", "7.99"),
-                           ("date", "2020-01-01"), ("balance_cny", "0"), ("model", "foreign")):
-            self.price.write_text(json.dumps({**self.rates, key: value}))
-            self.assertEqual(self.invoke()["reason"], "invalid_price")
-        self.price.write_text(json.dumps(self.rates))
-        for key in ("private_source_sha", "windows_conclusion", "ubuntu_conclusion"):
-            self.ci.write_text(json.dumps({**self.receipt, key: "other"}))
-            self.assertEqual(self.invoke()["reason"], "invalid_ci")
-        self.ci.write_text(json.dumps(self.receipt))
-        self.env.write_text("DEEPSEEK_API_KEY=sk-fixture\nDEEPSEEK_API_KEY=other")
-        self.assertEqual(self.invoke()["reason"], "invalid_env")
-        self.assertFalse(self.out.exists())
-        self.assertFalse(self.calls)
-
-    def test_budget_cannot_reserve(self):
-        result = self.invoke(budget="0.114687")
-        self.assertEqual((result["status"], result["api_requests"]), ("NOT_STARTED", 0))
-        self.assertFalse(self.calls)
-
     def panel(self, selected=None):
         from agent.evaluation.r8_runner import Work
         from agent.evaluation.r8_controls import PANEL
@@ -103,12 +62,6 @@ class R8RunnerTests(unittest.TestCase):
                 return Materials(path, {})
             items.append(Work(replace(task, base_commit=sha), "Update solve.", test_patch, bundle))
         return items
-
-    def test_thinking_rejects_invalid_history(self):
-        for message in (dict(role="assistant", content="inspect"), dict(role="tool", tool_call_id="lost")):
-            request = httpx.Request("POST", "https://fixture.invalid", json=dict(
-                thinking=dict(type="enabled"), tools=[dict(type="function")], messages=[message]))
-            self.assertEqual(self.provider(request).status_code, 400)
 
     def provider(self, request):
         self.calls.append(request)
@@ -146,6 +99,82 @@ class R8RunnerTests(unittest.TestCase):
         validate_guest(prepared, payload, execution_deadline=kwargs["execution_deadline"])
         (prepared.directory / "guest-result.json").write_text(json.dumps(payload))
         return dict(status="OBSERVED", cleanup_complete=True, creation_unknown=False, gate_released=True)
+
+    def panel_replies(self, invalid=(), *, inspect_file=False, direct=False):
+        def replies():
+            for index, (pins, _) in enumerate(PANEL):
+                package = REVIEWED_RUNNER_PROFILES[pins.key].candidate_policy.editable_prefixes[0]
+                yield ("ResearchStep", {"reasoning":"inspect", "hypothesis":"check solve"})
+                yield ("ResearchEvaluation", {"reasoning":"yes", "is_valid":True})
+                read = ("get_raw_file_content", {"file_path": package + "/core.py"})
+                if inspect_file:
+                    yield read
+                else:
+                    yield "update solve"
+                if invalid:
+                    bad = invalid[index].replace("PACKAGE", package)
+                    yield bad
+                yield json.dumps({"tasks":[{"file_path": package + "/core.py", "logical_task":"solve",
+                                             "atomic_tasks":[{"atomic_task":"update solve"}]}]})
+                for old, new in ([(1, 3)] if inspect_file or direct else [(1, 2), (2, 3)]):
+                    if inspect_file:
+                        yield read
+                    yield "review"
+                    yield f"<<<<<<< SEARCH\n    return {old}\n=======\n    return {new}\n>>>>>>> REPLACE"
+        from agent.evaluation.r8_controls import PANEL
+        from agent.evaluation.native_generic_runner import REVIEWED_RUNNER_PROFILES
+        return replies()
+
+
+class R8RunnerTests(R8Fixture):
+    def test_c6_usage_and_start_reserve(self):
+        self.assertEqual(self.invoke("C6", "0.131071")["reason"], "insufficient_reservation")
+        self.assertFalse(self.out.exists())
+        self.replies = self.panel_replies()
+        self.finish = "length"
+        self.usage = dict(prompt_tokens=50, completion_tokens=20, completion_tokens_details=dict(reasoning_tokens=12))
+        report = self.invoke("C6", "0.131072")
+        self.assertEqual(report["started"], 1, report)
+        row = report["trials"][0]
+        self.assertEqual((row["reason"], row["edits"], row["resolved"]), ("model_output_truncated", (), False))
+        self.assertEqual(report["stage_usage"]["edit"]["known_reasoning_tokens"], 12, report)
+        saved = json.loads((self.out / "summary.json").read_bytes())
+        self.assertEqual(saved["known_reasoning_tokens"], 12 * len(self.calls))
+        self.assertEqual(saved["stage_usage"], report["stage_usage"])
+        self.assertEqual(report["stage_usage"]["edit"]["finish_reasons"], {"length": 1})
+        self.assertEqual(report["known_reasoning_tokens"], len(self.calls) * 12)
+        for call in self.calls:
+            data = json.loads(call.content)
+            self.assertEqual((data["thinking"], data["max_tokens"]), ({"type": "enabled"}, 4096))
+        for path in self.out.rglob("*"):
+            if path.is_file():
+                self.assertNotIn(b"private-test-reasoning", path.read_bytes())
+
+    def test_denials_are_pre_dispatch(self):
+        for key, value in (("cache_miss", "1"), ("cache_hit", "0"), ("output", "7.99"),
+                           ("date", "2020-01-01"), ("balance_cny", "0"), ("model", "foreign")):
+            self.price.write_text(json.dumps({**self.rates, key: value}))
+            self.assertEqual(self.invoke()["reason"], "invalid_price")
+        self.price.write_text(json.dumps(self.rates))
+        for key in ("private_source_sha", "windows_conclusion", "ubuntu_conclusion"):
+            self.ci.write_text(json.dumps({**self.receipt, key: "other"}))
+            self.assertEqual(self.invoke()["reason"], "invalid_ci")
+        self.ci.write_text(json.dumps(self.receipt))
+        self.env.write_text("DEEPSEEK_API_KEY=sk-fixture\nDEEPSEEK_API_KEY=other")
+        self.assertEqual(self.invoke()["reason"], "invalid_env")
+        self.assertFalse(self.out.exists())
+        self.assertFalse(self.calls)
+
+    def test_budget_cannot_reserve(self):
+        result = self.invoke(budget="0.114687")
+        self.assertEqual((result["status"], result["api_requests"]), ("NOT_STARTED", 0))
+        self.assertFalse(self.calls)
+
+    def test_thinking_rejects_invalid_history(self):
+        for message in (dict(role="assistant", content="inspect"), dict(role="tool", tool_call_id="lost")):
+            request = httpx.Request("POST", "https://fixture.invalid", json=dict(
+                thinking=dict(type="enabled"), tools=[dict(type="function")], messages=[message]))
+            self.assertEqual(self.provider(request).status_code, 400)
 
     def test_unknown_retains_reservation_and_stops(self):
         report = self.invoke()
@@ -191,31 +220,6 @@ class R8RunnerTests(unittest.TestCase):
                         self.assertIn(token, message["content"])
                     evidence.append(bool(body.get("tools")))
         self.assertEqual(evidence, [False, True, False])
-
-    def panel_replies(self, invalid=(), *, inspect_file=False):
-        def replies():
-            for index, (pins, _) in enumerate(PANEL):
-                package = REVIEWED_RUNNER_PROFILES[pins.key].candidate_policy.editable_prefixes[0]
-                yield ("ResearchStep", {"reasoning":"inspect", "hypothesis":"check solve"})
-                yield ("ResearchEvaluation", {"reasoning":"yes", "is_valid":True})
-                read = ("get_raw_file_content", {"file_path": package + "/core.py"})
-                if inspect_file:
-                    yield read
-                else:
-                    yield "update solve"
-                if invalid:
-                    bad = invalid[index].replace("PACKAGE", package)
-                    yield bad
-                yield json.dumps({"tasks":[{"file_path": package + "/core.py", "logical_task":"solve",
-                                             "atomic_tasks":[{"atomic_task":"update solve"}]}]})
-                for old, new in ([(1, 3)] if inspect_file else [(1, 2), (2, 3)]):
-                    if inspect_file:
-                        yield read
-                    yield "review"
-                    yield f"<<<<<<< SEARCH\n    return {old}\n=======\n    return {new}\n>>>>>>> REPLACE"
-        from agent.evaluation.r8_controls import PANEL
-        from agent.evaluation.native_generic_runner import REVIEWED_RUNNER_PROFILES
-        return replies()
 
     def test_plan_format_correction(self):
         task = dict(file_path="PACKAGE/core.py", logical_task="solve", atomic_tasks=[dict(atomic_task="edit")])
@@ -340,7 +344,7 @@ class R8RunnerTests(unittest.TestCase):
         for trial in report["trials"]:
             self.assertEqual(trial["state"], "finished")
             self.assertEqual(trial["reason"], "model_output_invalid")
-            self.assertEqual(trial["audit_issues"], ("native_audit_inputs_invalid",))
+            self.assertEqual(trial["audit_issues"], ("no_native_attempts",))
             self.assertEqual(trial["cleanup"], "CLEANED")
             for field in ("graph_completed", "accepted", "audited", "resolved"):
                 self.assertFalse(trial[field], field)

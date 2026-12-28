@@ -8,10 +8,8 @@ from pathlib import Path
 from agent.workspace import WorkspacePathResolver, has_single_regular_file_link
 
 
-def bind_attempt_receipts(result, *, runtime_root, configured_runtime_root,
-                          generation_root, receipts, source_reader,
-                          receipt_prefix: str) -> list[dict]:
-    """Share the audit check between the two concrete research adapters."""
+def read_original_record(result, *, runtime_root, configured_runtime_root, generation_root):
+    """Load the complete record belonging to this run, thread, task and workspace."""
     from agent.runtime.identity import RunIdentity
     from agent.runtime.trajectory import RunRecord, AuditStatus, record_ref_for
 
@@ -36,6 +34,17 @@ def bind_attempt_receipts(result, *, runtime_root, configured_runtime_root,
             or record.audit_status is not AuditStatus.COMPLETE
             or record.runtime_status != result.status.value):
         raise ValueError("RunRecord does not belong to the same run/task/thread.")
+    return record
+
+
+def bind_attempt_receipts(result, *, runtime_root, configured_runtime_root,
+                          generation_root, receipts, source_reader,
+                          receipt_prefix: str) -> list[dict]:
+    """Share the audit check between the two concrete research adapters."""
+    read_original_record(result, runtime_root=runtime_root, configured_runtime_root=configured_runtime_root,
+                         generation_root=generation_root)
+    state = result.state or {}
+    identity = state["run_identity"]
     attempts = state.get("verification_attempts", ())
     if (not attempts or not receipts
             or len({a.attempt_id for a in attempts}) != len(attempts)):

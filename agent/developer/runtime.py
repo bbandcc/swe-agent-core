@@ -21,10 +21,9 @@ from agent.workspace import WorkspaceAccessPolicy
 from helpers.prompts import markdown_to_prompt_template
 from agent.runtime.calls import (
     ModelCallResult,
-    capture_model_exception,
     capture_model_failure,
     capture_model_result,
-    classify_model_exception,
+    invoke_model,
 )
 from agent.runtime.config import (
     DEFAULT_MODEL_REQUEST_TIMEOUT_SECONDS,
@@ -143,27 +142,18 @@ def durable_developer_runtime(
             max_retries=retry_policy.max_attempts - 1,
         )
 
-    def invoke_model(call):
-        try:
-            return call()
-        except Exception as error:
-            error_code = classify_model_exception(error)
-            if error_code is None:
-                raise
-            return capture_model_exception(error_code)
-
     def invoke_message(prompt, values, *, tools: bool = False):
         model = model_for(values)
         runnable = prompt | (
             model.bind_tools(list(research_tool_set)) if tools else model
         )
-        raw = invoke_model(lambda: runnable.invoke(values))
+        raw = invoke_model(pricing, lambda: runnable.invoke(values))
         if isinstance(raw, ModelCallResult):
             return raw
         return capture_model_result(raw, raw, pricing)
 
     def invoke_text(prompt, values):
-        raw = invoke_model(lambda: (prompt | model_for(values)).invoke(values))
+        raw = invoke_model(pricing, lambda: (prompt | model_for(values)).invoke(values))
         if isinstance(raw, ModelCallResult):
             return raw
         try:

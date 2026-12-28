@@ -1,6 +1,12 @@
 # 支持范围与验证状态
 
-## 当前有效状态（2026-12-26，R9 `22882b8` 离线门禁与固定 4 题对照）
+## 当前有效状态（2026-12-27，R10 `f188404` C6 首题中断）
+
+- [公开快照 03bb344](https://github.com/bbandcc/swe-agent-core/commit/03bb3440f869e27a51871ca4d47adcb21eef9d80) 的 [CI 51968535485](https://github.com/bbandcc/swe-agent-core/actions/runs/51968535485) 在 Ubuntu 和 Windows 均成功。
+- 唯一 C6（思考开启，输出上限 4096）计划 4 题，启动 1、完成 0、解决 0、排除 0。Sphinx-8435 第四次 Architect 调用的 4096 个输出 token 全为推理，记录到 `length` 和 `LengthFinishReasonError`，批次 `STOPPED / native_execution_failed`。其余三题未启动，无完成样本，不计算解决率或推断思考模式优劣。
+- 4 请求保守结算 ¥0.056398，未决为零。正式清理 `UNKNOWN`、未封口，独立租约已关闭并完成清理，后检未见 Docker 新增残留。保持 C0 默认、C6 关闭，与既有评测分列。
+
+## 历史快照（2026-12-26，R9 `22882b8` 离线门禁与固定 4 题对照）
 
 - **离线切片与托管 CI**：`22882b8` 完成验证反馈模型视图压缩、末次编辑请求预留、拒收及阶段用量细分、`C5` 一次格式纠错。Wave 9/R9 官方本地 `unittest` / `pytest` 双套件 `1,326/1,326`。公开快照 [`e935cdc`](https://github.com/bbandcc/swe-agent-core/commit/e935cdc1074d722779b1cc2900b4e9d98b8ef1d1) 通过 [CI `51894466279`](https://github.com/bbandcc/swe-agent-core/actions/runs/51894466279)（Ubuntu `160443266119`、Windows `160443266451`）。测试数量来自本地门禁交接，托管回执记录双平台运行结论。
 - **固定面板单变量对照**：`C5`（`format_retry_limit=1`）4 题计划、启动并完成，解出 `0/4`，47 请求，保守 `¥0.301976`。`sklearn-13142` 触发一次修复，反馈模型视图在 `1024 B` 上限内，无 `COMBINED_INPUT_LIMIT` 拒发。`C4`（`bounded_f2p_feedback`）计划 4 题，启动并完成 3 题，解出 `0/3`，48 请求，保守 `¥0.315084`。`astropy-14995` 因档内余额 `¥0.084916` 低于启跑预留 `¥0.114688` 未启动，终态 `STOPPED / budget_exhausted`。七份已启动试次均为 `CLEANED/owner_sealed`。

@@ -114,7 +114,7 @@ Verified output summary (exit code `0`, implemented in [scripts/demo_s1_editor.p
 ### 3. Run the Locked Offline CI Contract Gates
 
 ```bash
-# Supported core and refusal suite (unittest — 177 explicit targets)
+# Supported core and refusal suite (unittest — 179 explicit targets)
 uv run --locked python -m tests.test_s5d2_ci_contract --suite unittest
 
 # Supported suite under pytest (locked in the dev dependency group)
@@ -124,7 +124,7 @@ uv run --locked python -m tests.test_s5d2_ci_contract --suite pytest
 uv run --locked python -m compileall -q agent tests
 ```
 
-Both suites select **177 targets** defined in [tests/test_s5d2_ci_contract.py](tests/test_s5d2_ci_contract.py) (Wave 9/R9 local gate: `1,326/1,326` across both suites for `22882b8`), including the `XARRAY4094` mount checks, R8 ablation/runner checks, and the wheel smoke test. Run `uv run --locked python -m unittest tests.test_s5d1_installation` separately to check source inclusion, installed module origins, and 11 prompt resources (offline runs require a populated uv cache via `S5D1_UV_CACHE_DIR` or `UV_CACHE_DIR`). GitHub Actions executes the three gates above on Python 3.12 across `ubuntu-latest` and `windows-latest`; platform or capability skips remain visible and are never counted as PASS.
+Both suites select **179 targets** defined in [tests/test_s5d2_ci_contract.py](tests/test_s5d2_ci_contract.py) (Wave 9/R9 local gate: `1,326/1,326` across both suites for `22882b8`), including the `XARRAY4094` mount checks, R8 ablation/runner checks, and the wheel smoke test. Run `uv run --locked python -m unittest tests.test_s5d1_installation` separately to check source inclusion, installed module origins, and 11 prompt resources (offline runs require a populated uv cache via `S5D1_UV_CACHE_DIR` or `UV_CACHE_DIR`). GitHub Actions executes the three gates above on Python 3.12 across `ubuntu-latest` and `windows-latest`; platform or capability skips remain visible and are never counted as PASS.
 
 The four R9 slices cover bounded verification feedback, reserving the final request for editing, detailed edit and per-stage request metrics, and one opt-in format retry (`C5`). Public snapshot [`e935cdc`](https://github.com/bbandcc/swe-agent-core/commit/e935cdc1074d722779b1cc2900b4e9d98b8ef1d1) passed the Ubuntu and Windows jobs of [CI `51894466279`](https://github.com/bbandcc/swe-agent-core/actions/runs/51894466279). The suite count comes from the R9 local gate record. The hosted receipt records job outcomes.
 
@@ -249,7 +249,7 @@ helpers/                # Prompt template loader (helpers/prompts.py)
 scripts/                # Deterministic S1 demo, model smoke, pilot & R8 ablation/main16 CLI
 evals/                  # Pinned evaluation task specs (s5a, swebench)
 docs/                   # Architecture, status, native research boundaries, SWE-bench contracts, evaluation JSON
-tests/                  # Supported 177-target suite selected by tests/test_s5d2_ci_contract.py
+tests/                  # Supported 179-target suite selected by tests/test_s5d2_ci_contract.py
 ```
 
 ---
