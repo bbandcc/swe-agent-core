@@ -29,6 +29,7 @@ class DeveloperStatus(str, Enum):
 class DeveloperErrorCode(str, Enum):
     INVALID_PLAN = "invalid_plan"
     INVALID_STATE = "invalid_state"
+    MODEL_REQUEST_LIMIT_EXCEEDED = "model_request_limit_exceeded"
 
 
 def add_messages_with_clear(left: Messages, right: Messages) -> Messages:

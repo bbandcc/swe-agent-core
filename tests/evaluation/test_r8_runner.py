@@ -127,6 +127,32 @@ class R8Fixture(unittest.TestCase):
 
 
 class R8RunnerTests(R8Fixture):
+    def test_adjacent_case_rejections_are_sealed_and_do_not_stop_panel(self):
+        from agent.evaluation.r8_controls import PANEL
+
+        rejected = {pins.key for pins, _ in PANEL[:2]}
+
+        def observe(prepared, lease, *, pins, **kwargs):
+            result = self.observe(prepared, lease, pins=pins, **kwargs)
+            path = prepared.directory / "guest-result.json"
+            payload = json.loads(path.read_bytes())
+            if pins.key in rejected and payload["edits"]:
+                payload.update(native_log="", exit_code=1)
+                path.write_text(json.dumps(payload))
+                result["status"] = "CASE_REJECTED"
+            return result
+
+        self.replies = self.panel_replies(direct=True)
+        with patch("agent.evaluation.native_nontls_container.observe", observe):
+            report = self.invoke()
+        self.assertEqual(report["started"], len(PANEL), report["stop_reason"])
+        for row in report["trials"][:2]:
+            self.assertEqual(row["reason"], "candidate_post_rejected")
+            self.assertEqual((row["cleanup"], row["seal"]), ("CLEANED", "owner_sealed"))
+            self.assertEqual(row["infra_error"], "")
+            self.assertFalse(row["accepted"])
+            self.assertFalse(row["resolved"])
+
     def test_c6_usage_and_start_reserve(self):
         self.assertEqual(self.invoke("C6", "0.131071")["reason"], "insufficient_reservation")
         self.assertFalse(self.out.exists())
@@ -387,19 +413,28 @@ class R8RunnerTests(R8Fixture):
                 for _ in range(3):
                     yield next(source)
                 plan = json.loads(next(source))
-                plan["tasks"][0]["atomic_tasks"] *= 9
+                # Four planning requests leave 16 edits. The first file commits,
+                # the second lacks its final request even with no research.
+                task = plan["tasks"][0]
+                task["atomic_tasks"] *= 9
+                plan["tasks"].append(dict(task, file_path=task["file_path"].replace("core.py", "__init__.py"),
+                                          atomic_tasks=task["atomic_tasks"][:8]))
                 yield json.dumps(plan)
                 for _ in range(4):
                     next(source)
-                for i in range(1, 9):
-                    yield "review"
-                    yield f"<<<<<<< SEARCH\n    return {i}\n=======\n    return {i+1}\n>>>>>>> REPLACE"
+                for prefix, count in (("    return ", 9), ("VALUE = ", 7)):
+                    for i in range(1, count + 1):
+                        yield f"<<<<<<< SEARCH\n{prefix}{i}\n=======\n{prefix}{i+1}\n>>>>>>> REPLACE"
         self.replies = replies()
         report = self.invoke()
         for trial in report["trials"]:
             self.assertEqual(len(trial["requests"]), 20)
             self.assertEqual(trial["requests"][-1]["stage"], "edit")
             self.assertEqual(trial["reason"], "model_request_limit_exceeded")
+            self.assertTrue(trial["checked_sha256"])
+            self.assertEqual(trial["checked_sha256"], trial["final_sha256"])
+            self.assertFalse(trial["accepted"])
+            self.assertEqual(trial["seal"], "owner_sealed")
 
     def test_panel_with_repair_binds_real_receipts(self):
         self.replies = self.panel_replies()

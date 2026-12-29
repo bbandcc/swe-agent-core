@@ -238,24 +238,35 @@ def extract_search_replace_old_text(model_output: str) -> str | None:
 def _parse_search_replace_block(model_output: str) -> _SearchReplaceBlock | None:
     if not isinstance(model_output, str):
         return None
-    normalized = model_output.replace("\r\n", "\n").replace("\r", "\n").strip()
-    if not normalized:
+    # Compare markers separately. Preserve even mixed line endings in the body.
+    lines = model_output.strip(" \t\r\n").splitlines(keepends=True)
+    markers = [line.strip(" \t\r\n") for line in lines]
+    if not markers or markers[0] != _SEARCH or markers[-1] != _REPLACE:
         return None
-    lines = normalized.split("\n")
-    if lines[0] != _SEARCH or lines[-1] != _REPLACE:
-        return None
-
-    search_count = sum(1 for line in lines if line == _SEARCH)
-    sep_count = sum(1 for line in lines if line == _SEPARATOR)
-    replace_count = sum(1 for line in lines if line == _REPLACE)
-    if search_count != 1 or sep_count != 1 or replace_count != 1:
+    if markers.count(_SEARCH) != 1 or markers.count(_REPLACE) != 1:
         return None
 
-    sep_idx = lines.index(_SEPARATOR)
-    old_text = "\n".join(lines[1:sep_idx])
+    separators = [i for i, marker in enumerate(markers) if marker == _SEPARATOR]
+    if len(separators) % 2 != 1:
+        return None
+    middle = len(separators) // 2
+    sep_idx = separators[middle]
+    # Only mirrored, unchanged RST heading/underline pairs disambiguate extra
+    # separators. Never guess a boundary by trying edits against the file.
+    for left, right in zip(separators[:middle], separators[middle + 1:], strict=True):
+        if (left < 2 or right <= sep_idx + 1
+                or len(markers[left - 1]) != len(_SEPARATOR)
+                or not any(char.isalpha() for char in markers[left - 1])
+                or lines[left - 1:left + 1] != lines[right - 1:right + 1]):
+            return None
+
+    def body(parts):
+        return re.sub(r"(?:\r\n|\r|\n)\Z", "", "".join(parts))
+
+    old_text = body(lines[1:sep_idx])
     if not old_text:
         return None
-    new_text = "\n".join(lines[sep_idx + 1 : -1])
+    new_text = body(lines[sep_idx + 1 : -1])
     return _SearchReplaceBlock(old_text=old_text, new_text=new_text)
 
 
@@ -279,7 +290,7 @@ def _classify_invalid_search_replace_output(
     if "[UNTRUSTED TOOL CALL]" in normalized.upper():
         return SearchReplaceParseErrorCode.PSEUDO_TOOL_CALL
 
-    lines = normalized.split("\n")
+    lines = [line.strip(" \t") for line in normalized.split("\n")]
     has_outer_block = (
         len(lines) >= 2 and lines[0] == _SEARCH and lines[-1] == _REPLACE
     )

@@ -12,6 +12,7 @@ import threading
 import time
 import uuid
 
+from agent.evaluation.native_result import NativeCaseRejection
 from agent.evaluation.repository_observer import tree_fingerprint
 from agent.evaluation import native_xarray4094 as pandas144
 from agent.evaluation.native_nontls_profile import FLASK4045, XARRAY4493, canonical_pins
@@ -232,8 +233,14 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None,pa
         if failed.is_set() or any(t.is_alive() for t in readers) or process.returncode:raise ValueError('consumer_process_failed')
         guest=json.loads(bytes(output[0]).split(b'\n',1)[1])
         (directory/'guest-result.json').write_text(json.dumps(guest),encoding='utf-8')
+        status = 'OBSERVED'
         if pins is not FLASK4045:
-            importlib.import_module(pins.result_module or (package+'.result')).validate_guest(prepared,guest,execution_deadline=deadline)
+            try:
+                importlib.import_module(pins.result_module or (package+'.result')).validate_guest(
+                    prepared, guest, execution_deadline=deadline)
+            except NativeCaseRejection:
+                # Still require the full lifecycle, identity and cleanup checks below.
+                status = 'CASE_REJECTED'
         if (guest.get('phase')!='completed' or guest.get('candidate_import_verified') is not True
                 or guest.get('cleanup_children') is not True or guest.get('source_unchanged') is not True
                 or guest.get('candidate_sha256')!=prepared.candidate_sha256
@@ -247,7 +254,7 @@ def observe(prepared,lease,*,pins,timeout_seconds=150,execution_deadline=None,pa
         if pandas_root is not None:
             pandas144.verify_projection(pins,pandas_root)
         remaining(10)
-        result.update(status='OBSERVED',candidate_import_verified=True,phase=guest['phase'],tests_exit_code=guest['exit_code'])
+        result.update(status=status,candidate_import_verified=True,phase=guest['phase'],tests_exit_code=guest['exit_code'])
     except Exception as error:
         result.update(status='ERROR' if result['execution_started'] or lease['creation_in_flight'] else 'REJECTED',
             error_type=type(error).__name__,error_message=str(error)[:200])

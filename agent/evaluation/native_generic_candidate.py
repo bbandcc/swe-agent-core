@@ -20,6 +20,7 @@ from agent.evaluation.native_generic_runner import (
     REVIEWED_RUNNER_PROFILES,
     canonical_runner_profile,
 )
+from agent.evaluation.native_result import NativeCaseRejection
 from agent.evaluation.native_log import MAX_LOG_BYTES, parse_native_log
 from agent.evaluation.native_source_view import check_deadline
 from agent.evaluation.native_task_spec import NativeTaskSpec
@@ -389,5 +390,5 @@ def validate_guest(prepared: PreparedGenericCandidate, result: dict, *, executio
             or any(status not in (('PASSED', 'FAILED', 'ERROR') if case in allowed_errors else ('PASSED', 'FAILED'))
                    for case, status in parsed.cases)
             or exit_code != int(not parsed.strict_passed)):
-        raise ValueError(f'{profile.display_name} native case results are incomplete')
+        raise NativeCaseRejection(f'{profile.display_name} native case results are incomplete')
     check_deadline(execution_deadline)

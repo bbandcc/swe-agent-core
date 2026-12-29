@@ -7,7 +7,7 @@ import json
 import re
 from typing import Any
 
-from langchain_core.messages import AIMessage, AnyMessage
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 from langgraph.constants import END
 
 from agent.common.entities import PlanStatus
@@ -251,11 +251,18 @@ def sanitize_research_messages(
 def strip_ai_tool_call_metadata(
     messages: Sequence[AnyMessage],
 ) -> list[AnyMessage]:
-    """Ensure rendered edit research contains no AIMessage tool-call metadata."""
+    """Keep tool evidence in one human turn, without assistant call metadata."""
     cleaned: list[AnyMessage] = []
     for message in messages:
         if getattr(message, "type", None) != "ai":
-            cleaned.append(message)
+            if (cleaned and is_pseudo_tool_call_message(cleaned[-1])
+                    and message.type == "human" and _message_text(message).startswith("[UNTRUSTED EVIDENCE]")):
+                call = cleaned.pop()
+                cleaned.append(HumanMessage(content=(
+                    f"[UNTRUSTED PRIOR TOOL OBSERVATIONS]\n{call.content}\n{message.content}"
+                )))
+            else:
+                cleaned.append(message)
             continue
         if getattr(message, "tool_calls", None) or has_unexecuted_tool_call_metadata(
             message
@@ -274,8 +281,9 @@ def select_local_edit_excerpt(
     research_messages: Sequence[AnyMessage],
     *,
     max_chars: int = _LOCAL_EDIT_EXCERPT_MAX_CHARS,
+    search_text: str | None = None,
 ) -> str:
-    """Return a bounded excerpt anchored on the latest target-file read/search clue."""
+    """Prefer a unique SEARCH line, then a target-file observation or the head."""
     if not working_content or max_chars <= 0:
         return ""
     if len(working_content) <= max_chars:
@@ -283,6 +291,21 @@ def select_local_edit_excerpt(
     target_key = canonical_plan_path(target_path)
     if target_key is None:
         return working_content[:max_chars]
+    if search_text:
+        # Scan the source once. Keep only offsets for lines requested by SEARCH.
+        positions = {line: None for line in search_text.splitlines() if line.strip()}
+        offset = 0
+        for raw in working_content.splitlines(keepends=True):
+            line = raw.rstrip("\r\n")
+            if line in positions:
+                positions[line] = offset if positions[line] is None else -1
+            offset += len(raw)
+        unique = (line for line, pos in positions.items() if pos is not None and pos >= 0)
+        anchor = max(unique, key=lambda line: len(line.strip()), default=None)
+        if anchor is not None:
+            center = positions[anchor] + len(anchor) // 2
+            start = max(0, min(center - max_chars // 2, len(working_content) - max_chars))
+            return working_content[start:start + max_chars]
     raw_start = _latest_target_window_start(
         working_content,
         target_key,

@@ -14,7 +14,8 @@ from agent.outcome import WorkflowOutcome
 from agent.runtime.budget import BudgetSnapshot, BudgetErrorCode
 from agent.runtime.checkpointing import checkpoint_serializer
 from agent.runtime.durable import DurableRunStatus, budget_record
-from agent.verification.evaluation import AcceptanceReason, AcceptanceResult, evaluate_acceptance
+from agent.verification.evaluation import AcceptanceReason, AcceptanceResult
+from agent.verification.workflow import workflow_acceptance
 
 
 def _same_channel(saved, live):
@@ -92,7 +93,9 @@ def _record_matches(result, config, request):
     elif (result.status is not DurableRunStatus.COMPLETED or result.error_code is not None or code is not None
           or not isinstance(outcome, WorkflowOutcome) or outcome is WorkflowOutcome.PENDING):
         return False
-    elif acceptance != evaluate_acceptance(state.get("baseline_verification", ()), state.get("post_verification", ())):
+    elif acceptance != workflow_acceptance(
+        state.get("developer_status"), state.get("baseline_verification", ()), state.get("post_verification", ())
+    ):
         return False
     if (state.get("run_identity") != request.identity or state.get("run_config_digest") != request.run_config_digest
             or state.get("agent_revision") != request.agent_revision or result.repair_policy is not config.repair_policy):

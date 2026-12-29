@@ -9,6 +9,7 @@ SUPPORTED_TARGETS = (
     'tests.architect.test_workflow',
     'tests.architect.test_research_limits',
     'tests.common.test_tool_message_renderer',
+    'tests.developer.test_edit_boundaries',
     'tests.developer.test_edit_executor',
     'tests.developer.test_workflow',
     'tests.editing.test_workspace_editor',

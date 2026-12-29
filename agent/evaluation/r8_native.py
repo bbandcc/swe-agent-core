@@ -9,6 +9,7 @@ from uuid import uuid4
 from langchain_core.messages import HumanMessage
 from langchain_deepseek import ChatDeepSeek
 
+from agent.developer.state import DeveloperErrorCode
 from agent.evaluation import native_nontls_lease as ownership
 from agent.evaluation.model_stage import current_stage
 from agent.evaluation.native_flask5063.candidate import member_spec
@@ -20,7 +21,7 @@ from agent.evaluation.native_xarray4493_runner import NativeXarray4493Runner
 from agent.evaluation.native_generic_candidate import prepare_generic_candidate
 from agent.evaluation.native_generic_runner import GenericNoTlsNativeRunner, reviewed_runner_profile_for_task
 from agent.evaluation.native_graph import native_graph_factory
-from agent.evaluation.r8_metrics import Case, MeasuredEditor
+from agent.evaluation.r8_metrics import Case, MeasuredEditor, native_infra_error
 from agent.evaluation.r8_terminal import terminal_audit
 from agent.evaluation.repository_observer import tree_fingerprint
 from agent.evaluation.repository_runtime import build_repository_runtimes
@@ -171,7 +172,13 @@ def run_native(work, base, revision, root, client, trial, remaining_requests):
         task = member_spec(task)
     cleaned = audit is not None
     checked = observations[-1].identity.source_sha256 if len(observations) > 1 else ""
-    accepted = cleaned and getattr(state.get("acceptance"), "accepted", False) is True
+    rejected = bool(observations and observations[-1].rejected_post_cases)
+    reason = result.status.value
+    if rejected:
+        reason = "candidate_post_rejected"
+    elif state.get("developer_error_code") is DeveloperErrorCode.MODEL_REQUEST_LIMIT_EXCEEDED:
+        reason = DeveloperErrorCode.MODEL_REQUEST_LIMIT_EXCEEDED.value
+    accepted = cleaned and not rejected and getattr(state.get("acceptance"), "accepted", False) is True
     audited = (cleaned and audit.resolved and result.repair_policy is config.repair_policy
                and len(audit.bindings) == len(observations) == 2 + state.get("repair_attempts", 0)
                and audit.bindings[-1].source_sha256 == checked)
@@ -180,8 +187,9 @@ def run_native(work, base, revision, root, client, trial, remaining_requests):
         graph_completed=result.status is DurableRunStatus.COMPLETED
                         and state.get("outcome") is WorkflowOutcome.COMPLETED,
         accepted=accepted, audited=audited, audit_issues=audit_issues,
-        reason=result.error_code or result.status.value,
-        infra_error="native_verification_error" if len(observations) < 2 and not result.error_code else "",
+        reason=result.error_code or reason,
+        infra_error="" if result.error_code else native_infra_error(
+            state.get("verification_status"), observations),
         cleanup="CLEANED" if cleaned else "UNKNOWN", seal="owner_sealed" if cleaned else "",
         checked_sha256=checked, final_sha256=final_sha,
         expected_f2p=task.fail_to_pass, expected_p2p=task.pass_to_pass,

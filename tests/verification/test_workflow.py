@@ -780,6 +780,18 @@ class VerificationWorkflowTests(unittest.TestCase):
             "workspace_repo/a.py",
         )
 
+    def test_post_execution_error_precedes_missing_report(self):
+        spec = VerificationSpec(name="check", argv=("unused",))
+        controller = VerificationController((spec,), None, self.fixture_root)
+        state = AgentState(developer_status=DeveloperStatus.COMPLETED)
+        direct = controller.run_post(state)
+        for node in (controller.start_attempt, controller.run_attempt):
+            state = state.model_copy(update=node(state, phase="post", spec_index=0))
+        for result in (direct, controller.finish_post_attempts(state)):
+            self.assertEqual(result["verification_status"], VerificationStatus.VERIFICATION_ERROR)
+            self.assertEqual(result["outcome"], WorkflowOutcome.FAILED)
+            self.assertFalse(result["acceptance"].accepted)
+
     def test_no_changes_cannot_hide_post_verification_failure(self) -> None:
         cases = (
             (

@@ -10,7 +10,7 @@ from langgraph.constants import END, START
 from langgraph.graph import StateGraph
 from langgraph.prebuilt import ToolNode
 
-from agent.developer.editing import classify_search_replace_failure
+from agent.developer.editing import classify_search_replace_failure, extract_search_replace_old_text
 from agent.developer.runtime import DeveloperRuntime, default_developer_runtime
 from agent.developer.state import (
     DeveloperErrorCode,
@@ -53,6 +53,18 @@ from agent.runtime.budget import BudgetErrorCode
 from agent.runtime.secrets import KnownSecretFilter
 from agent.runtime.trajectory import EventRecorder
 from agent.workspace import WorkspaceAccessPolicy, workspace_access_scope
+
+_FORMAT_HINTS = {
+    "pseudo_tool_call": "Tools are disabled. Replace the tool call with a SEARCH/REPLACE block.",
+    "empty_response": "The response was empty. Provide one complete SEARCH/REPLACE block.",
+    "markdown_fence": "Remove the Markdown fence. Output the bare SEARCH/REPLACE block.",
+    "multiple_blocks": "Return only one block for this atomic step.",
+    "missing_markers": "Use <<<<<<< SEARCH, ======= and >>>>>>> REPLACE on separate lines.",
+    "extra_prose": "Remove all text outside the SEARCH/REPLACE block.",
+    "multiple_separators": "Use one ======= separator. Avoid including heading underlines.",
+    "empty_old_text": "Copy nonempty exact source text into SEARCH.",
+    "malformed_block": "Order the markers as SEARCH, separator, REPLACE.",
+}
 
 _RECOVERY_COMMIT_ERRORS = frozenset(
     {
@@ -108,12 +120,38 @@ def create_developer_workflow(
         if state.runtime_error_code is not None:
             return END
         remaining = runtime.remaining_model_requests
-        return "edit" if remaining is not None and remaining() <= 1 else "research"
+        if remaining is None:
+            return "research"
+        requests = remaining()
+        if requests <= 0:
+            return "exhausted"
+        plan = state.active_implementation_plan
+        if plan is None:
+            return END
+        edits = sum(len(task.atomic_tasks) for task in plan.tasks[state.current_task_idx:])
+        return "edit" if requests <= edits - state.current_atomic_task_idx else "research"
+
+    def exhausted(_: SoftwareDeveloperState) -> dict[str, Any]:
+        # No provider dispatch failed. Leave the outer graph free to verify prior commits.
+        return {
+            "developer_status": DeveloperStatus.FAILED,
+            "developer_error_code": DeveloperErrorCode.MODEL_REQUEST_LIMIT_EXCEEDED,
+            "developer_message": "Model request budget exhausted before plan completion.",
+            "current_file_transaction": None,
+            "current_file_snapshot": None,
+            "current_file_content": None,
+        }
+
+    def can_retry() -> bool:
+        remaining = runtime.remaining_model_requests
+        return remaining is None or remaining() > 0
 
     def after_prepare(state: SoftwareDeveloperState) -> str:
         return next_model(state) if should_continue_after_preparation(state) == "continue" else END
 
     def route_after_research(state: SoftwareDeveloperState) -> str:
+        if not can_retry():
+            return "exhausted"
         return should_continue_implementation_research(
             state, max_research_turns=runtime.max_research_turns
         )
@@ -326,7 +364,12 @@ def create_developer_workflow(
                 local_edit = {
                     "code": state.local_error, "attempt": state.local_retries,
                     "parse_subcode": error_context["parse_subcode"],
-                    "message": "Return exactly one SEARCH/REPLACE block with one separator and no prose.",
+                    "message": _FORMAT_HINTS[error_context["parse_subcode"]],
+                }
+            elif state.local_error == EditErrorCode.MATCH_NOT_FOUND.value and error_context:
+                local_edit = {
+                    "code": state.local_error, "attempt": state.local_retries,
+                    "excerpt": error_context["excerpt"],
                 }
             elif state.local_error == "noop_edit":
                 local_edit = {
@@ -390,8 +433,8 @@ def create_developer_workflow(
             error = staged.edit_result.error_code
             if (error is EditErrorCode.INVALID_MODEL_RESPONSE
                     and staged.edit_result.status is EditStatus.REJECTED
-                    and state.local_retries < runtime.format_retry_limit
-                    and (runtime.remaining_model_requests is None or runtime.remaining_model_requests() > 0)):
+                    and state.local_retries < max(runtime.format_retry_limit, runtime.local_retry_limit)
+                    and can_retry()):
                 subcode = classify_search_replace_failure(model_output)
                 if subcode is not None:
                     return {
@@ -401,10 +444,16 @@ def create_developer_workflow(
                         "local_error_context": {"parse_subcode": subcode.value},
                     }
             if (staged.edit_result.status is EditStatus.REJECTED
-                    and state.local_retries < runtime.local_retry_limit
+                    and state.local_retries < runtime.local_retry_limit and can_retry()
                     and error in (EditErrorCode.MATCH_NOT_FOUND, EditErrorCode.MATCH_AMBIGUOUS,
-                                  EditErrorCode.EMPTY_OLD_TEXT, EditErrorCode.INVALID_MODEL_RESPONSE)):
+                                  EditErrorCode.EMPTY_OLD_TEXT)):
                 error_context = None
+                if error is EditErrorCode.MATCH_NOT_FOUND:
+                    error_context = {"excerpt": select_local_edit_excerpt(
+                        transaction.working_content, transaction.path,
+                        state.atomic_implementation_research,
+                        search_text=extract_search_replace_old_text(model_output),
+                    )}
                 if error is EditErrorCode.MATCH_AMBIGUOUS:
                     excerpt, match_lines, match_count = (
                         select_ambiguous_match_excerpt(
@@ -425,28 +474,31 @@ def create_developer_workflow(
                     "local_error_context": error_context,
                 }
             if staged.edit_result.status is EditStatus.NOOP:
-                if state.local_retries < runtime.local_retry_limit:
+                # Re-read through S1 without committing any earlier staged steps.
+                live = runtime.edit_executor().begin(current_task.file_path)
+                if live.edit_result is not None:
+                    conflict = replace(live.edit_result, task_ids=staged.edit_result.task_ids)
+                    return {**budget_update, **failed_edit(conflict)}
+                assert live.transaction is not None
+                if live.transaction.base_hash != transaction.base_hash:
+                    code = EditErrorCode.HASH_MISMATCH
+                    if not live.transaction.existed:
+                        code = EditErrorCode.FILE_NOT_FOUND
+                    elif not transaction.existed:
+                        code = EditErrorCode.FILE_EXISTS
+                    conflict = EditResult(
+                        status=EditStatus.REJECTED, path=transaction.path, error_code=code,
+                        message="The file changed while edits were staged.",
+                        before_hash=live.transaction.base_hash, task_ids=staged.edit_result.task_ids,
+                    )
+                    return {**budget_update, **failed_edit(conflict)}
+                if state.local_retries < runtime.local_retry_limit and can_retry():
                     return {
                         **budget_update,
                         "local_error": "noop_edit",
                         "local_retries": state.local_retries + 1,
                         "local_error_context": None,
                     }
-                updated = replace(
-                    transaction, task_ids=staged.edit_result.task_ids
-                )
-                return {
-                    **budget_update,
-                    "current_file_transaction": updated,
-                    "current_file_snapshot": WorkspaceSnapshot(
-                        path=updated.path,
-                        exists=updated.existed,
-                        content=updated.working_content,
-                        content_hash=updated.base_hash,
-                    ),
-                    "current_file_content": updated.working_content,
-                    "last_edit_result": None,
-                }
             edit_result = staged.edit_result
             if error is EditErrorCode.MATCH_AMBIGUOUS:
                 _, match_lines, match_count = select_ambiguous_match_excerpt(
@@ -958,7 +1010,10 @@ def create_developer_workflow(
     workflow.add_node("finish_implementation", persist_node(finish_implementation))
 
     prefix = "reserve_" if budget_boundary is not None else ""
+    workflow.add_node("exhausted", persist_node(exhausted))
+    workflow.add_edge("exhausted", END)
     destinations = {
+        "exhausted": "exhausted",
         "research": prefix + "get_clear_implementation_plan_for_atomic_task",
         "edit": prefix + "stage_diff_for_task",
         END: END,
@@ -1028,6 +1083,7 @@ def create_developer_workflow(
                 else route_after_research(state)
             ),
             {
+                "exhausted": "exhausted",
                 "should_continue_research": "reserve_research_tools",
                 "implement_plan": "reserve_stage_diff_for_task",
                 "end": END,
@@ -1103,6 +1159,7 @@ def create_developer_workflow(
         "get_clear_implementation_plan_for_atomic_task",
         route_after_research,
         {
+            "exhausted": "exhausted",
             "should_continue_research": "research_tool_node",
             "implement_plan": "stage_diff_for_task",
             END: END,

@@ -53,3 +53,10 @@ pseudo-tool call, file name, line number, or second block. Output these five par
 3. The literal marker `=======` on its own line.
 4. Replacement text.
 5. The literal marker `>>>>>>> REPLACE` on its own line.
+
+Example (format only):
+ <<<<<<< SEARCH
+value = 1
+ =======
+value = 2
+ >>>>>>> REPLACE

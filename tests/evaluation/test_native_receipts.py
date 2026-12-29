@@ -63,6 +63,33 @@ class NativeReceiptTests(unittest.TestCase):
             expected_environment_sha256=self.identities[0].environment_sha256,
             baseline_error_policy=baseline_error_policy)
 
+    def test_invalid_post_receipt_binds_only_as_rejection(self):
+        from agent.evaluation.native_result import validate_native_attempt
+        from agent.verification.evaluation import AcceptanceResult, AcceptanceReason
+
+        before, post = self.result.state["verification_attempts"]
+        summary = replace(post.result, status=VerificationCheckStatus.EXECUTION_ERROR,
+                          report=None, exit_code=None)
+        self.receipts[1]["result_digest"] = hashlib.sha256(
+            json.dumps(asdict(summary), sort_keys=True, default=str).encode()).hexdigest()
+        state = dict(self.result.state, verification_attempts=(before, replace(post, result=summary)),
+                     outcome=WorkflowOutcome.FAILED, verification_status=VerificationStatus.VERIFICATION_ERROR,
+                     acceptance=AcceptanceResult(False, AcceptanceReason.EVIDENCE_INSUFFICIENT))
+        path = self.runtime / self.result.record_ref
+        record = RunRecord.from_dict(json.loads(path.read_text(encoding="utf-8")))
+        self.assertTrue(write_run_record(self.runtime, replace(
+            record, verification_status="verification_error", workflow_outcome="failed")).success)
+        for log in ("ERROR f2p\nPASSED p2p", "PASSED p2p"):
+            identity = self.identities[1]
+            rejected = validate_native_attempt(self.spec, identity, expected_identity=identity,
+                log=log, exit_code=1, completed=True, cleanup_complete=True)
+            result = replace(self.result, state=state)
+            audit = self.bind(result=result, native=(self.native[0], rejected))
+            self.assertFalse(audit.resolved)
+            self.assertEqual(audit.issues, ("graph_outcome_not_accepted",))
+            self.assertEqual(len(audit.bindings), 2)
+            self.assertFalse(self.bind(result=result, native=self.native).bindings)
+
     def test_feedback_binds_original_intermediate_report_policy_and_budget(self):
         from agent.runtime.budget import BudgetSnapshot, CallKind, CallReservation, CallStatus
         from agent.verification import RepairPolicy

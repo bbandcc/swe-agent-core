@@ -10,6 +10,17 @@ from typing import Iterable
 from agent.developer.editing import classify_search_replace_failure
 from agent.editing import EditErrorCode, EditStatus
 from agent.evaluation.native_result import REVIEWED_BASELINE_ERROR_POLICIES
+from agent.verification.contracts import VerificationStatus
+
+
+def native_infra_error(status, observations) -> str:
+    """Missing evidence alone cannot identify a candidate rejection."""
+    if (status is VerificationStatus.VERIFICATION_ERROR and len(observations) >= 2
+            and observations[0].valid and observations[-1].rejected_post_cases):
+        return ""
+    if len(observations) < 2 or status is VerificationStatus.VERIFICATION_ERROR:
+        return "native_verification_error"
+    return ""
 
 
 class MeasuredEditor:

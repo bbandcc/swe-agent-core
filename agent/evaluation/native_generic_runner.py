@@ -496,7 +496,8 @@ class GenericNoTlsNativeRunner:
             )
             if pandas_root is not None and observation.get('pandas144_tree_sha256') != native_xarray4094.TREE_SHA256:
                 raise ValueError('pandas144_observation_mismatch')
-            if (observation['status'] != 'OBSERVED'
+            rejected = observation['status'] == 'CASE_REJECTED' and attempt.phase == 'post'
+            if ((observation['status'] != 'OBSERVED' and not rejected)
                     or observation['cleanup_complete'] is not True
                     or observation['creation_unknown']
                     or observation['gate_released'] is not True):
@@ -525,21 +526,28 @@ class GenericNoTlsNativeRunner:
                 timeout_seconds=min(profile.observer_timeout_seconds, end - time.monotonic()),
                 baseline_error_policy=profile.baseline_error_policy,
             )
-            if (result.verification.status is VerificationCheckStatus.EXECUTION_ERROR
-                    or result.native is None
-                    or self._mapping not in ((), result.case_mapping)
+            if (result.native is None or result.native.identity != identity
                     or _sha(self._source()) != prepared.candidate_sha256
                     or time.monotonic() >= end):
                 return self._unverified(spec)
-            summary = asdict(VerificationSummary.from_result(result.verification))
-            self._mapping = result.case_mapping
+            verification = result.verification
+            if verification.status is VerificationCheckStatus.EXECUTION_ERROR:
+                if not self._mapping or not result.native.rejected_post_cases:
+                    return self._unverified(spec)
+                # Bind the rejected observation without manufacturing a passing report.
+                verification = replace(self._unverified(spec), message='native_receipt=' + receipt)
+            elif rejected or self._mapping not in ((), result.case_mapping):
+                return self._unverified(spec)
+            else:
+                self._mapping = result.case_mapping
+            summary = asdict(VerificationSummary.from_result(verification))
             self._native.append(result.native)
             self._receipts.append({
                 'receipt_id': receipt,
                 'source_hash': prepared.candidate_sha256,
                 'result_digest': _sha(json.dumps(summary, sort_keys=True, default=str).encode()),
             })
-            return result.verification
+            return verification
         except (OSError, ValueError, TypeError, KeyError):
             return self._unverified(spec)
 

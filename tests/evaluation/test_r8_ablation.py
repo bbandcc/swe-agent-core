@@ -21,6 +21,33 @@ class MetricsTests(unittest.TestCase):
             seconds={"verify": 1.5},
         )
 
+    def test_only_bound_post_case_rejections_interrupt_the_infra_streak(self):
+        from agent.evaluation.r8_metrics import native_infra_error
+        from agent.evaluation.native_result import validate_native_attempt
+        from agent.verification import VerificationStatus
+        from tests.evaluation.test_native_result import NativeResultTests
+
+        data = NativeResultTests()
+        data.setUp()
+        def attempt(identity, log, completed=True):
+            return validate_native_attempt(data.spec, identity, expected_identity=identity,
+                log=log, exit_code=1, completed=completed, cleanup_complete=True)
+        baseline = attempt(data.before, "FAILED f2p\nPASSED p2p")
+        rows = []
+        for name, log in (("a", "PASSED p2p"), ("b", "ERROR f2p\nPASSED p2p")):
+            post = attempt(data.after, log)
+            infra = native_infra_error(VerificationStatus.VERIFICATION_ERROR, (baseline, post))
+            self.assertEqual(infra, "")
+            rows.append(replace(self.ok, task=name, accepted=False, audited=False, infra_error=infra))
+        self.assertIsNone(summarize(rows)["stop_reason"])
+        self.assertEqual(summarize(rows)["resolved"], 0)
+        for observations in ((), (baseline,), (baseline, attempt(data.after, "", False)),
+                             (baseline, attempt(data.after, "FAILED f2p\nPASSED p2p"))):
+            infra = native_infra_error(VerificationStatus.VERIFICATION_ERROR, observations)
+            self.assertEqual(infra, "native_verification_error")
+            self.assertEqual(summarize([replace(r, infra_error=infra) for r in rows])["stop_reason"],
+                             "repeated_infrastructure_failure")
+
     def test_missing_edit_finish_reason_stays_unknown(self):
         row = replace(self.ok, requests=(
             Request(20, 3, Decimal("0.01"), "research", "stop"),

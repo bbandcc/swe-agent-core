@@ -153,7 +153,14 @@ def bind_native_receipts(result, *, spec, runtime_root, configured_runtime_root,
                     or identity.source_sha256!=receipt['source_hash']):
                 return NativeReceiptAudit(False,('original_native_identity_mismatch',))
             expected_status = VerificationCheckStatus.PASS if native.exit_code==0 else VerificationCheckStatus.FAIL
-            if (summary is None or summary.report is None or summary.status is not expected_status
+            rejected_post = (
+                not accepted and item is ordered[-1] and native.rejected_post_cases
+                and state['outcome'] is WorkflowOutcome.FAILED
+                and state['verification_status'] is VerificationStatus.VERIFICATION_ERROR
+                and summary is not None and summary.status is VerificationCheckStatus.EXECUTION_ERROR
+                and summary.report is None and summary.exit_code is None
+            )
+            if not rejected_post and (summary is None or summary.report is None or summary.status is not expected_status
                     or summary.exit_code!=native.exit_code
                     or set(summary.report.case_map)!=set(mapping.values())
                     or any(summary.report.case_map[mapping[c]].status.value!=

@@ -290,17 +290,23 @@ class ContextBudgetError(ValueError):
 def _observations(messages):
     """Read paired results in reverse order, including already rendered graph inputs."""
     rendered = render_tool_messages(messages)
-    for index in range(len(rendered) - 1, 0, -1):
-        call, result = rendered[index - 1:index + 1]
-        if (call.type != "ai" or result.type != "human"
-                or not isinstance(call.content, str) or not isinstance(result.content, str)
-                or not call.content.startswith("[UNTRUSTED TOOL CALL]\n")
-                or not result.content.startswith(UNTRUSTED_EVIDENCE_MARKER + "\n")):
+    for index in reversed(range(len(rendered))):
+        result = rendered[index]
+        if result.type != "human" or not isinstance(result.content, str):
             continue
-        header, _, body = result.content.partition("\ncontent: ")
+        prefix = "[UNTRUSTED PRIOR TOOL OBSERVATIONS]\n"
+        if result.content.startswith(prefix):
+            call, _, evidence = result.content[len(prefix):].partition("\n" + UNTRUSTED_EVIDENCE_MARKER)
+        elif index and rendered[index - 1].type == "ai" and result.content.startswith(UNTRUSTED_EVIDENCE_MARKER + "\n"):
+            call, evidence = rendered[index - 1].content, result.content
+        else:
+            continue
+        if not isinstance(call, str) or not call.startswith("[UNTRUSTED TOOL CALL]\n"):
+            continue
+        header, _, body = evidence.partition("\ncontent: ")
         if INCOMPLETE_TOOL_EXCHANGE_MARKER in header or not body.startswith("{"):
             continue
-        name = call.content.partition("\ntool_name: ")[2].partition("\n")[0]
+        name = call.partition("\ntool_name: ")[2].partition("\n")[0]
         try:
             payload = json.loads(body)
         except (ValueError, RecursionError):
@@ -388,7 +394,7 @@ def file_window_start(values: dict, source: bytes, limit: int) -> int:
     return max(0, anchor - limit // 2) if anchor is not None else 0
 
 
-def _thinking_history(rendered: list[AnyMessage]) -> list[AnyMessage]:
+def _human_history(rendered: list[AnyMessage], *, pairs_only: bool) -> list[AnyMessage]:
     """Keep each rendered exchange atomic without replaying assistant reasoning."""
     history = []
     index = 0
@@ -402,6 +408,9 @@ def _thinking_history(rendered: list[AnyMessage]) -> list[AnyMessage]:
         if _is_exchange(rendered, index - 1):
             content = f"[UNTRUSTED PRIOR TOOL OBSERVATIONS]\n{content}\n{rendered[index].content}"
             index += 1
+        elif pairs_only:
+            history.append(item)
+            continue
         else:
             content = f"[UNTRUSTED PRIOR ASSISTANT TEXT]\n{content}"
         history.append(HumanMessage(content=content))
@@ -419,7 +428,7 @@ def _is_exchange(rendered, index):
 
 def project_research_context(messages: Sequence[AnyMessage], *, max_bytes: int = 8192,
                              max_messages: int = 14, thinking_mode: str = "disabled",
-                             compact_evidence: bool = False) -> list[AnyMessage]:
+                             compact_evidence: bool = False, for_editing: bool = False) -> list[AnyMessage]:
     """Render a bounded view, retaining the first task and recent complete pairs.
 
     Budget covers serialized role/content only; callers must still validate the
@@ -435,12 +444,13 @@ def project_research_context(messages: Sequence[AnyMessage], *, max_bytes: int =
         pairs = [i for i in range(max(0, len(rendered)-2*max_messages), len(rendered))
                  if _is_exchange(rendered, i)]
         rendered = compact_exchanges(rendered, pairs)
-    if thinking_mode == "enabled":
-        rendered = _thinking_history(rendered)
+    if thinking_mode == "enabled" or for_editing:
+        rendered = _human_history(rendered, pairs_only=thinking_mode != "enabled")
     def encoded(items):
         return json.dumps([{"role": item.type, "content": item.content} for item in items],
                           ensure_ascii=False, separators=(",", ":")).encode()
-    head = rendered[:1] if messages[0].type == "human" else []
+    # The edit task is a separate field. A folded tool pair is never a pinned task.
+    head = rendered[:1] if not for_editing and messages[0].type == "human" else []
     start = len(head)
     if head and len(encoded(head)) > max_bytes:
         raise ContextBudgetError("Original task exceeds the context budget.")

@@ -19,6 +19,33 @@ def search_replace_block(old_text: str, new_text: str) -> str:
 
 
 class DeveloperEditExecutorTests(unittest.TestCase):
+    def test_marker_padding_and_paired_rst_underlines_preserve_body(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory, "app.py")
+            executor = DeveloperEditExecutor(WorkspaceEditor(directory))
+            for indent in ("", "    "):
+                title = indent + "Heading\n" + indent + "=======\n"
+                old = title + "    before  "
+                new = title + "\tafter  "
+                target.write_bytes(old.encode())
+                proposal = f"\t<<<<<<< SEARCH \n{old}\n  ======= \t\n{new}\n >>>>>>> REPLACE\t"
+                self.assertEqual(extract_search_replace_old_text(proposal), old)
+                result = executor.apply(executor.prepare("app.py"), proposal, task_id="edit")
+                self.assertEqual(result.status, EditStatus.APPLIED)
+                self.assertEqual(target.read_bytes(), new.encode())
+            ambiguous = search_replace_block("one", "two\n  =======\t\nthree")
+            self.assertEqual(classify_search_replace_failure(ambiguous),
+                             SearchReplaceParseErrorCode.MULTIPLE_SEPARATORS)
+
+    def test_padded_markers_do_not_normalize_search_or_consume_ambiguous_lines(self):
+        body = "    line1 \t\r\n\tline2  "
+        proposal = f"\t<<<<<<< SEARCH  \r\n{body}\r\n\t======= \r\nnew\r\n >>>>>>> REPLACE "
+        self.assertEqual(extract_search_replace_old_text(proposal), body)
+        for text in ("a\n=======\nb\n=======\na\n=======\nc",
+                     "Heading\n=======\na\n=======\nAnother\n=======\nb"):
+            self.assertEqual(classify_search_replace_failure(f"<<<<<<< SEARCH\n{text}\n>>>>>>> REPLACE"),
+                             SearchReplaceParseErrorCode.MULTIPLE_SEPARATORS)
+
     def test_applies_one_exact_search_replace_block(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

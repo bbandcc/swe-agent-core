@@ -17,6 +17,40 @@ def invalid_thinking_history(body):
 
 
 class RepositoryRuntimeTests(unittest.TestCase):
+    def test_repair_retains_local_excerpt_under_escaped_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime, sent, _ = self.sdk_runtime(directory, reply="ok")
+            feedback = dict(attempt=1, status="regression", baseline_results=[],
+                post_results=[dict(cases=[dict(case_id="test-private", status="fail")])],
+                local_edit=dict(code="match_not_found", attempt=1, excerpt='anchor\n界"\\' * 300))
+            result = runtime.developer.propose_existing_file_edit(dict(
+                task="edit", file_path="a.py", research=[], file_content="x",
+                additional_context="", verification_feedback=feedback))
+            self.assertIsNone(result.error_code, result)
+            prompt = "".join(m["content"] for m in sent[0]["messages"])
+            raw = prompt.split("those fields.")[1].split("## Task")[0].strip()
+            view = json.loads(raw)
+            self.assertIn("anchor", view["local_edit"]["excerpt"])
+            self.assertLessEqual(len(json.dumps(raw, ensure_ascii=False).encode()), 1024)
+            self.assertEqual(view["case_ids"], ["anon0"])
+            self.assertNotIn("test-private", raw)
+
+    def test_developer_shrinks_tree_before_rejecting_large_request(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime, sent, _ = self.sdk_runtime(directory)
+            values = dict(development_task="x" * 4900, file_content="f" * 2048,
+                          target_file="a.py", codebase_structure="tree" * 500,
+                          additional_context="", atomic_implementation_research=[])
+            result = runtime.developer.research_atomic_task(values)
+            self.assertIsNone(result.error_code, result)
+            prompt = "".join(m["content"] for m in sent[0]["messages"])
+            self.assertIn(values["development_task"], prompt)
+            self.assertIn("[/TRUSTED REPOSITORY SCOPE]", prompt)
+            self.assertIn("range=0:512", prompt)
+            rejected = runtime.developer.research_atomic_task(dict(values, development_task="x"*9000))
+            self.assertIn("COMBINED_INPUT_LIMIT", rejected.error)
+            self.assertEqual(len(sent), 1)
+
     def test_bounded_feedback(self):
         cases = [{"case_id": "界" * 4096, "status": "failed"}] + [
             {"case_id": f"c{i:04}", "status": "failed"} for i in range(1000)]
@@ -196,6 +230,27 @@ class RepositoryRuntimeTests(unittest.TestCase):
                 messages += self.exchange(repository_raw_file.name, ambiguous, "later")
                 start = len(prefix.encode()) - 1024
                 self.assert_file_view(source, start, messages, context="line 1", study="start_line" in args)
+
+    def test_direct_edit_folds_tool_calls_and_keeps_page_after_graph_folding(self):
+        from agent.common.tool_message_renderer import render_tool_messages
+        from agent.developer.workflow_support import strip_ai_tool_call_metadata
+
+        history = self.exchange("get_raw_file_content",
+            dict(ok=True, path="a.py", range=dict(start_byte=4096)))
+        folded = strip_ai_tool_call_metadata(render_tool_messages(history))
+        for messages in (history, folded):
+            with tempfile.TemporaryDirectory() as directory:
+                runtime, sent, _ = self.sdk_runtime(directory, reply="ok")
+                result = runtime.developer.propose_existing_file_edit(dict(
+                    task="edit", file_path="a.py", research=messages, file_content="x"*8192,
+                    additional_context="", verification_feedback={}))
+                self.assertIsNone(result.error_code, result)
+                turns = sent[0]["messages"]
+                self.assertTrue(any("range=4096:6144" in m["content"] for m in turns))
+                self.assertFalse(any(m["role"] == "assistant" and "[UNTRUSTED TOOL CALL]" in m["content"]
+                                     for m in turns))
+                self.assertTrue(any(m["role"] == "user" and "[UNTRUSTED EVIDENCE]" in m["content"]
+                                    and "[UNTRUSTED TOOL CALL]" in m["content"] for m in turns))
 
     def test_edit_view_uses_latest_successful_target_page_before_history_clipping(self):
         from agent.common.tool_message_renderer import render_tool_messages

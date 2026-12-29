@@ -112,6 +112,17 @@ def _feedback_view(feedback: dict) -> str:
         local = feedback["local_edit"]
         view["local_edit"] = {k: local[k] for k in ("code", "attempt", "message", "parse_subcode",
                                                      "match_count", "match_lines") if k in local}
+        excerpt = local.get("excerpt")
+        if isinstance(excerpt, str) and excerpt:
+            # Leave room for changed case IDs as well as the local source window.
+            limit = min(992, size() + 448)
+            width = min(448, len(excerpt))
+            while width:
+                start = (len(excerpt) - width) // 2 if local.get("code") == "match_not_found" else 0
+                view["local_edit"]["excerpt"] = excerpt[start:start + width]
+                if size() <= limit:
+                    break
+                width //= 2
     if size() > 1024:
         raise ContextBudgetError("Combined runtime inputs exceed the model-view budget.")
     before, after = states["baseline"], states["post"]
@@ -163,29 +174,25 @@ def _view(values: dict, thinking_mode: str, *, compact_evidence=False) -> dict:
     def encoded_size():
         return len(json.dumps(projected, default=encode, ensure_ascii=False,
                               separators=(",", ":"), allow_nan=False).encode())
-    for key, messages in histories.items():
-        # Empty lists already occupy two bytes. Share the same total allowance
-        # with task/scope/source inputs; do not independently spend 4096 per view.
+    def project_history(key, messages):
         remaining = MAX_VALUES_BYTES - encoded_size() + 2
-        if remaining <= 0:
+        if remaining < 2:
             raise ContextBudgetError("Combined runtime inputs exceed the model-view budget.")
-        # Keep the original Architect task intact, including JSON-escaped code
-        # blocks. The combined view and final HTTP envelope still bound input.
-        architect_history = key in ("implementation_research_scratchpad", "research_findings")
-        limit = remaining if architect_history else min(HISTORY_BYTES, remaining)
+        architect = key in ("implementation_research_scratchpad", "research_findings")
+        return project_research_context(
+            messages, max_bytes=remaining if architect else min(HISTORY_BYTES, remaining),
+            thinking_mode=thinking_mode, compact_evidence=architect and compact_evidence,
+            for_editing=key == "research")
+
+    for key, messages in histories.items():
         try:
-            projected[key] = project_research_context(
-                messages, max_bytes=limit, thinking_mode=thinking_mode,
-                compact_evidence=architect_history and compact_evidence)
+            projected[key] = project_history(key, messages)
         except ContextBudgetError:
-            if not architect_history or "codebase_structure" not in values:
+            if "codebase_structure" not in values:
                 raise
-            # Prefer the intact task over tree detail that tools can retrieve.
-            # Keep the entire bounded scope header and explicit excerpt metadata.
+            # Preserve the full scope header, task and constraints for both roles.
             projected["codebase_structure"] = _excerpt(values["codebase_structure"], MAX_SCOPE_BYTES, "TREE")
-            remaining = MAX_VALUES_BYTES - encoded_size() + 2
-            projected[key] = project_research_context(
-                messages, max_bytes=remaining, thinking_mode=thinking_mode, compact_evidence=compact_evidence)
+            projected[key] = project_history(key, messages)
     if encoded_size() > MAX_VALUES_BYTES:
         raise ContextBudgetError("Combined runtime inputs exceed the model-view budget.")
     return projected

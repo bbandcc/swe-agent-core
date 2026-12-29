@@ -54,6 +54,13 @@ flowchart TD
 
 ---
 
+### R11 编辑和验证边界
+
+- **验证**。基线与后置均先判执行异常，再判报告缺失。原生后置用例缺失或 ERROR 只有在执行完成、身份与源码一致、清理封口且拒收收据绑定成功时，才作为候选拒收继续批次。该题 `accepted=false`、`resolved=false`，不累计基建故障。连续相同基建故障仍停批，清理或审计缺证立即停批。
+- **请求与事务**。按剩余文件的原子步数预留编辑请求。请求用尽时终止未完成计划，保留已提交文件进入后置验证。重试须有余额，单步 NOOP 未纠正则整份当前文件不提交。测试通过也不能验收失败计划。
+- **上下文**。编辑提示把工具调用和证据合为一条不可信用户消息。匹配失败先找 SEARCH 中唯一的完整行，再用目标文件调研窗口或文件头。修复反馈保留局部片段，转义后最多 1,024 B。两角色均可缩减目录树，保留完整范围头和任务，总输入仍限 8,192 B。
+- **解析**。只忽略标记两端的空格和制表符。仅在两侧七字符标题及七等号下划线逐字对应时排除这些下划线，歧义仍拒绝。格式纠错和 C3 按解析子码提示。C0 默认与 C0–C6 配置摘要不变，离线测试只验证机制。
+
 ### 截断与清理证据
 
 Architect 和 Developer 将 SDK 的 `LengthFinishReasonError` 和返回消息的 `finish_reason=length` 统一记为 `model_output_truncated`。当前题失败，不执行工具、不应用截断编辑、不触发格式纠错。传输层按原请求结算一次，推理 token 已含在输出中。无法核实费用时保留预留并停止批次。
@@ -71,7 +78,7 @@ Architect 和 Developer 将 SDK 的 `LengthFinishReasonError` 和返回消息的
 | C9 | 仅压缩 Architect 的工具视图。搜索结果与文本镜像完全相同时保留结构化结果。读取按路径、视图、版本、总字节数分组，核对哈希和实际重叠字节，较早片段可引用较新完整页。保留调用、定位、截断和不可信标记。原始记录和 Developer 输入策略不变。 |
 | C10 | 仅计划提取上限 6144，其余 4096。启跑按最坏请求预留 147456 微元。阶段由代码绑定，工厂、请求和结算按同一阶段核对。 |
 
-新档位按 Architect 节点名报告用量，Developer 沿用 research/edit。历史档位保留 architect 汇总和原语义摘要。Architect 结构化节点（`plan_next_step`、`check_research_step` 及 `compact_check`）统一要求仅通过结构化工具调用返回对象，移除冲突的纯文本 Markdown 分节模板；`invoke_structured` 零隐藏重试、保留完整用量与摘要，并以固定无密原因码（`missing_tool_call`、`invalid_tool_call`、`unexpected_tool_call`、`schema_validation_error`、`empty_structured_output`）归类为 `MODEL_OUTPUT_INVALID`。截断依旧失败，费用未知仍停批。离线用例见 [图与请求](../tests/evaluation/test_r10_architect.py)、[证据投影](../tests/evaluation/test_r10_evidence.py) 和 [预算边界](../tests/evaluation/test_r10_spend.py)。
+新档位按 Architect 节点名报告用量，Developer 沿用 `research` 和 `edit`。历史档位保留 architect 汇总和原语义摘要。Architect 结构化节点（`plan_next_step`、`check_research_step` 及 `compact_check`）统一要求仅通过结构化工具调用返回对象，移除冲突的纯文本 Markdown 分节模板；`invoke_structured` 零隐藏重试、保留完整用量与摘要，并以固定无密原因码（`missing_tool_call`、`invalid_tool_call`、`unexpected_tool_call`、`schema_validation_error`、`empty_structured_output`）归类为 `MODEL_OUTPUT_INVALID`。截断依旧失败，费用未知仍停批。离线用例见 [图与请求](../tests/evaluation/test_r10_architect.py)、[证据投影](../tests/evaluation/test_r10_evidence.py) 和 [预算边界](../tests/evaluation/test_r10_spend.py)。
 
 ### R7 配置与 v7 语义摘要兼容性
 
@@ -86,7 +93,7 @@ Architect 和 Developer 将 SDK 的 `LengthFinishReasonError` 和返回消息的
 本项目保留全部历史失败与退化原件，以下 8 个典型工程案例完整呈现“先用实证暴露根因，再用确定性约束收口，按证据决策开关”的方法论：
 
 1. **`django__django-13768` 6,510 条目目录树导致租约超时（727.42s 失败 → 770.2s 双次通过）**
-   - **现象**：首次真机 Docker 闭环在 `lease_limit_seconds=600` 下触发 `cleanup_seal_failed`（失败原件永久保留在本地 `research/continuation_20261215/R6_REAL_DOCKER_CLOSURE_REPORT.json` 的 `prior_failed_control_preserved`）。
+   - **现象**：首次真机 Docker 闭环在 `lease_limit_seconds=600` 下触发 `cleanup_seal_failed`（失败原件已归档）。
    - **根因**：源码树含 6,510 个条目（4,090 文件 + 2,420 目录），旧版 `capture_tree` / `_capture` 逐条解析路径并多次重扫拖垮租约窗口。
    - **修复**：`d20e3ab` 改为单次根祖先校验 + `os.scandir` + `O(#dirs)` 遍历前后目录 inode 对账 + 预/后读 `fstat` + POSIX `\` 拒绝，树哈希逐比特一致（`6f7cd7d114230413`），`3022088` 进一步绑定目录枚举身份并拒绝祖先重解析点。
 2. **`django__django-15252` 与 `sympy__sympy-18835` 基线 `ERROR` 污染问题**
@@ -108,7 +115,7 @@ Architect 和 Developer 将 SDK 的 `LengthFinishReasonError` 和返回消息的
    - **决策**：严格遵循消融协议 §3.3，无净收益不盲目开默认，**维持 `R7a–R7d`（含 `C3`）默认关闭**；不跨版本合并分母，也不对单次 4 题波动做统计显著性外推。
 8. **R8 `34fa73d` `main16` 16 题冻结分批主评测（`B1`–`B4`，`C0`：`1/16 = 6.25%`）**
    - **实证结果**：`34fa73d`（Wave 7D 本地门禁 `1,316/1,316`、公开快照 [`1523ccb`](https://github.com/bbandcc/swe-agent-core/commit/1523ccb30c70f68adcfbff5d46633555b276be16)、双平台 CI [`51778143262`](https://github.com/bbandcc/swe-agent-core/actions/runs/51778143262)）在 R8 `C0` 同一 `semantic_config_digest`（`948b5b80...b4b5`）与跨批共享止损账本 `SlotLedger` 下顺序完跑全部 16 个未用槽：`4/4` 批 `COMPLETED`、**`1/16`（`6.25%`）解出**（`astropy__astropy-6938` 7 请求、`¥0.033738`、`2/2` F2P + `11/11` P2P、`accepted=true`、`audited=true`）、`207` 请求、保守 `¥1.288914`（批准 `¥2.40` 余 `¥1.111086`，余额快照 `¥2.57 → ¥2.14` 净观测降 `¥0.43`）、**`13/16` 完成 `checked_sha256 == final_sha256` 字节审计比对（`B3.2`/`B3.4`/`B4.3` 的 `checked_sha256` 为空）、`16/16 CLEANED/owner_sealed` 清理封口**、32 行 `main16-slots.jsonl` 闭合、13 通用（含带 `pandas_root` 的 `XARRAY4094`）+ 3 专用执行器（`FLASK5063`/`SYMPY14308`/`XARRAY4493`）零基建崩溃、0 误收、0 `UNKNOWN` 账本项。
-   - **15 道未解题互斥分布（`8 + 3 + 2 + 1 + 1 = 15`）**：`8` 题 Developer 编辑拒收或净零 `NOOP` 未落盘（`5` 块解析拒收 + `1` `MATCH_AMBIGUOUS` + `1` `MATCH_NOT_FOUND` + `1` `NOOP`，P2P `100%` 全过）、`3` 题落盘后 P2P `100%` 全过但 F2P 未过、`2` 题落盘后置验证判 `native_verification_error` / `EVIDENCE_INSUFFICIENT`（`django-15252` 后置验证用例结果缺失/不完整、`sympy-18835` 后置仍抛未准入 `ERROR`，均零误收）、`1` 题落盘触发 `2` 项 P2P 回归经 S2 拦截修复后在满 20 请求后遇 `COMBINED_INPUT_LIMIT` 零费预拒（`flask-5063`）、`1` 题在编辑阶段触达 `20` 请求上限（`sympy-14308`）。完整逐题归档见本地私有文件 `research/continuation_20261225/R8_MAIN16_34FA73D_REPORT.md`。
+   - **15 道未解题互斥分布（`8 + 3 + 2 + 1 + 1 = 15`）**：`8` 题 Developer 编辑拒收或净零 `NOOP` 未落盘（`5` 块解析拒收 + `1` `MATCH_AMBIGUOUS` + `1` `MATCH_NOT_FOUND` + `1` `NOOP`，P2P `100%` 全过）、`3` 题落盘后 P2P `100%` 全过但 F2P 未过、`2` 题落盘后置验证判 `native_verification_error` / `EVIDENCE_INSUFFICIENT`（`django-15252` 后置验证用例结果缺失/不完整、`sympy-18835` 后置仍抛未准入 `ERROR`，均零误收）、`1` 题落盘触发 `2` 项 P2P 回归经 S2 拦截修复后在满 20 请求后遇 `COMBINED_INPUT_LIMIT` 零费预拒（`flask-5063`）、`1` 题在编辑阶段触达 `20` 请求上限（`sympy-14308`）。
 
 ---
 

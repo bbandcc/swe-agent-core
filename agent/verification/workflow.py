@@ -276,16 +276,6 @@ class VerificationController:
                 "outcome": WorkflowOutcome.FAILED,
                 "acceptance": _insufficient_acceptance(),
             }
-        if _has_evidence_problem(results):
-            return {
-                "post_verification": results,
-                "verification_status": VerificationStatus.EVIDENCE_INSUFFICIENT,
-                "verification_message": (
-                    "Post-edit verification evidence is incomplete."
-                ),
-                "acceptance": _insufficient_acceptance(),
-                "outcome": WorkflowOutcome.FAILED,
-            }
         return self._post_update(state, results)
 
     def _eligible(self, status, acceptance, baseline, post) -> bool:
@@ -309,9 +299,23 @@ class VerificationController:
         )
 
     def _post_update(self, state: _VerificationState, results) -> dict[str, Any]:
+        if _has_execution_problem(results):
+            failure = VerificationStatus.VERIFICATION_ERROR
+        elif _has_evidence_problem(results):
+            failure = VerificationStatus.EVIDENCE_INSUFFICIENT
+        else:
+            failure = None
+        if failure is not None:
+            return {
+                "post_verification": results,
+                "verification_status": failure,
+                "verification_message": _verification_message(failure),
+                "acceptance": _insufficient_acceptance(),
+                "outcome": WorkflowOutcome.FAILED,
+            }
         baseline = state.baseline_verification
         status = classify_verification(baseline, results)
-        acceptance = evaluate_acceptance(baseline, results)
+        acceptance = workflow_acceptance(state.developer_status, baseline, results)
         eligible = self._eligible(status, acceptance, baseline, results)
         completed = state.developer_status is DeveloperStatus.COMPLETED
         if _repair_stagnated(state, results, self._repair_scope_policy) or (
@@ -451,16 +455,6 @@ class VerificationController:
                 ),
                 "outcome": WorkflowOutcome.FAILED,
                 "acceptance": _insufficient_acceptance(),
-            }
-        if _has_evidence_problem(results):
-            return {
-                "post_verification": results,
-                "verification_status": VerificationStatus.EVIDENCE_INSUFFICIENT,
-                "verification_message": (
-                    "Post-edit verification evidence is incomplete."
-                ),
-                "acceptance": _insufficient_acceptance(),
-                "outcome": WorkflowOutcome.FAILED,
             }
         return self._post_update(state, results)
 
@@ -788,6 +782,14 @@ def _deadline_error_update() -> dict[str, object]:
             "remaining checks and later side effects were blocked."
         ),
     }
+
+
+def workflow_acceptance(developer_status, baseline, post) -> AcceptanceResult:
+    """Passing checks cannot authorize a failed or partially staged plan."""
+    acceptance = evaluate_acceptance(baseline, post)
+    if acceptance.accepted and developer_status is DeveloperStatus.FAILED:
+        return _insufficient_acceptance()
+    return acceptance
 
 
 def _insufficient_acceptance() -> AcceptanceResult:

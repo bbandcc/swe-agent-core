@@ -652,6 +652,29 @@ class NativeR6ProfilesClosureTests(RunConfigTestCase):
                     post_attempts = [a for a in result.state['verification_attempts'] if a.phase == 'post']
                     self.assertEqual(len(post_attempts), 1)
                     self.assertEqual(post_attempts[0].result.status, VerificationCheckStatus.EXECUTION_ERROR)
+                    self.assertFalse(result.state["acceptance"].accepted)
+
+                audit = runner.bind_attempts(result, runtime_root=runtime_root)
+                self.assertFalse(audit.resolved)
+                self.assertEqual(audit.issues, ("graph_outcome_not_accepted",))
+                self.assertEqual(len(audit.bindings), 2)
+
+    def test_missing_post_cases_have_a_distinct_guest_rejection(self):
+        from agent.evaluation.native_result import NativeCaseRejection
+
+        task, _, _, _ = _synthetic_task_and_logs("django15252")
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "inputs").mkdir()
+        (root / "inputs/candidate.json").write_bytes(b"[]")
+        prepared = PreparedGenericCandidate("django15252", root, root, task,
+            "a"*64, "b"*64, "c"*64, "d"*64, task.test_patch_sha256, "django")
+        payload = dict(native_log="", exit_code=1, native_stderr="", edits={})
+        with self.assertRaises(NativeCaseRejection):
+            validate_guest(prepared, payload, execution_deadline=time.monotonic()+30)
+        for changed in (dict(exit_code=2), dict(edits={"x":"tampered"}), dict(native_stderr="error")):
+            with self.assertRaises(ValueError) as error:
+                validate_guest(prepared, dict(payload, **changed), execution_deadline=time.monotonic()+30)
+            self.assertNotIsInstance(error.exception, NativeCaseRejection)
 
     def test_generic_candidate_security_hardening_edges(self):
         end = time.monotonic() + 120

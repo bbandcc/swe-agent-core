@@ -21,6 +21,10 @@ SYMPY18835_TASK_ID = 'sympy__sympy-18835'
 SYMPY18835_ROW_SHA256 = '4bedb1b968f8c1408e9dca0fa17963696b125777817a0135fd684dd885547816'
 
 
+class NativeCaseRejection(ValueError):
+    """A bounded guest report failed case validation after edit hashes matched."""
+
+
 @dataclass(frozen=True, slots=True)
 class NativeBaselineErrorPolicy:
     """Closed baseline-only ERROR admission pin; never admits post ERROR."""
@@ -115,6 +119,19 @@ class NativeAttemptResult:
     @property
     def valid(self) -> bool:
         return not self.issues
+
+    @property
+    def rejected_post_cases(self) -> bool:
+        """Only completed post checks with case-level failures qualify."""
+        return (
+            self.identity.phase == "post" and self.exit_code == 1
+            and "non_binary_case_status" in self.issues
+            and set(self.issues) <= {
+                "non_binary_case_status", "missing_case", "case_origin_missing",
+                "incomplete_native_log", "unexpected_failure",
+            }
+            and any(status in {"MISSING", "ERROR"} for _, status in self.parsed.cases)
+        )
 
 
 @dataclass(frozen=True, slots=True)

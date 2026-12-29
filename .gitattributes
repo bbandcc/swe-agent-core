@@ -1,3 +1,4 @@
+agent/developer/prompts/create_diff_prompt.md text eol=lf
 tests/tools/fixtures/*.js text eol=lf
 tests/tools/fixtures/*.jsx text eol=lf
 tests/tools/fixtures/*.ts text eol=lf
