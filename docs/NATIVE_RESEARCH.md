@@ -1,15 +1,27 @@
 # 原生候选研究边界
 
-## 当前有效范围（2026-12-25，基线 `34fa73d`／公开快照 `1523ccb`／双平台 CI `51778143262`）
+## R9 与 R10 的独立样本（2026-12-29）
+
+| 版本与策略 | 计划 / 启动 / 完成 | 解决 / 完成 | 请求 | 保守费用（元） | 终态证据 |
+|---|---|---|---|---|---|
+| R9 22882b8 C5 | 4 / 4 / 4 | 0/4 | 47 | 0.301976 | 一次格式纠错上限，四题封口 |
+| R9 22882b8 C4 | 4 / 3 / 3 | 0/3 | 48 | 0.315084 | 三题封口，第四题预算不足未启动 |
+| R10 f188404 C6 | 4 / 1 / 0 | 无完成样本 | 4 | 0.056398 | 推理占满 4096，正式清理 UNKNOWN |
+| R10 8a3f76d C6 | 4 / 4 / 4 | 0/4 | 14 | 0.256426 | 四题末次调用均截断，均封口 |
+| R10 8d14788 C8 | 4 / 4 / 4 | 0/4 | 13 | 0.210108 | 两次截断、两次结构化拒收，均封口 |
+
+封口指 `CLEANED/owner_sealed`。两轮完整 R10 均未进入编辑或原生验收。不同策略、版本与下方 R8 主评测分列，不能据此推断思考模式优劣。[验证状态](STATUS.md) 中的 `9046828` 仅有离线契约验证。
+
+## R8 主评测（2026-12-25，基线 `34fa73d`／公开快照 `1523ccb`／双平台 CI `51778143262`）
 
 按 [MASTER_PLAN.md](../MASTER_PLAN.md) v3.0 R6–R8，私仓提交 `34fa73ddab4820d0ae1ae49a6ec5e79751945e4b`（Wave 7D 本地门禁 `unittest` / `pytest` 双套件各 `1,316/1,316` 通过）对应的脱敏公开快照 [`1523ccb`](https://github.com/bbandcc/swe-agent-core/commit/1523ccb30c70f68adcfbff5d46633555b276be16)（父提交 `6020a8c`，Wave 7E 公开快照 418 文件）已通过 GitHub Actions `ubuntu-latest`（job `160071055356`）+ `windows-latest`（job `160071055096`）双平台托管 CI [`51778143262`](https://github.com/bbandcc/swe-agent-core/actions/runs/51778143262)（CI 回执仅记录 CI 结果与提交绑定）。
 
 - **20/20 固定 SWE-bench 任务执行面收敛**：全 20 题由 **13 个通用执行器**（R6.3 声明式 `NoTlsRunnerProfile` + `GenericNoTlsNativeRunner`，含带 `pandas_root` 的 `XARRAY4094`）+ **7 个专用具体执行器**覆盖（顶层 `agent/graph.py` 零单题硬编码，16 个 NoTLS profile 统一走 `SEALABLE_NOTLS_PROFILES` / `seal_terminal`）；其中 R8 `main16` 为 **13 通用执行器 + 3 专用具体执行器**（`FLASK5063`、`SYMPY14308`、`XARRAY4493`）。`django__django-15252` 与 `sympy__sympy-18835` 仅在基线阶段启用封闭 `NativeBaselineErrorPolicy`（后置阶段仍严格拒绝任何 `ERROR`）；`pydata__xarray-4094` 仅为其白名单挂载经树哈希校验（`b727bc7d...`）的只读非 `noexec` `/trusted-pandas`；`pallets__flask-5063`、`sympy__sympy-14308`（经审定 Python 3.6 载体镜像运行归档源码）与 `pydata__xarray-4493` 在 R8 `main16` 中经 `SPECIAL_ROWS` 与各自专用具体执行器闭环。
 - **R7a–R7d 消融证据与默认关闭裁决**：
   - 2026-12-23 `ae5aca8` 固定 4 题五档对照（`C0`–`C4`，20/20 `COMPLETED`，`20/20 CLEANED/owner_sealed`，加首轮截断 `e2871f3` 共 21 题 / 206 请求 / `¥1.378520`）：五档均 `0/4` 且 `C1`–`C4` 费用高于 `C0` 26%–28%；
-  - 2026-12-25 离线修复后在 `a74a82e`（`C0` `0/4`，56 请求 / `¥0.368630`，清零 `model_output_invalid` 与固定预留早停）→ `6f3dcff`（`C0` **`1/4`** 解出 `scikit-learn__scikit-learn-13142`，58 请求 / `¥0.368820`，`4/4` 到达 S1 且首击率 `57.1%`）→ `c222d8b`（CI [`51744458719`](https://github.com/bbandcc/swe-agent-core/actions/runs/51744458719)，`C0` `0/4` 43 请求 / `¥0.279236` vs `C3` `local_retry_limit=2` `0/4` 57 请求 / `¥0.354436`，`C3` 达成 `50%` `2/4` 局部编辑自纠转化并在 Astropy 触发 S2 拦截 2 项 P2P 回归，但同提交多耗 14 请求 / `¥0.075200` 且未提升解决数）。按消融协议 §3.3，**R7a–R7d 全部维持默认关闭（`OFF`）**，原生路径维持 `RepairPolicy.REGRESSION_ONLY`。完整私有归档见 `research/continuation_20261225/R8_STAGE_A_C0_6F3DCFF_REPORT.md` 与 `research/continuation_20261225/R8_C222D8B_C0_C3_REPORT.md`。
+  - 2026-12-25 离线修复后在 `a74a82e`（`C0` `0/4`，56 请求 / `¥0.368630`，清零 `model_output_invalid` 与固定预留早停）→ `6f3dcff`（`C0` **`1/4`** 解出 `scikit-learn__scikit-learn-13142`，58 请求 / `¥0.368820`，`4/4` 到达 S1 且首击率 `57.1%`）→ `c222d8b`（CI [`51744458719`](https://github.com/bbandcc/swe-agent-core/actions/runs/51744458719)，`C0` `0/4` 43 请求 / `¥0.279236` vs `C3` `local_retry_limit=2` `0/4` 57 请求 / `¥0.354436`，`C3` 达成 `50%` `2/4` 局部编辑自纠转化并在 Astropy 触发 S2 拦截 2 项 P2P 回归，但同提交多耗 14 请求 / `¥0.075200` 且未提升解决数）。按消融协议 §3.3，**R7a–R7d 全部维持默认关闭（`OFF`）**，原生路径维持 `RepairPolicy.REGRESSION_ONLY`。完整私有归档见 `R8_STAGE_A_C0_6F3DCFF_REPORT.md` 与 `R8_C222D8B_C0_C3_REPORT.md`。
 - **`34fa73d` `main16` `C0` 16 题主评测（独立分母 `1/16 = 6.25%`，不与原 4 元账本 4 槽或阶段 A 4 题小样合并）**：
-  - 在批准跨批硬上限 `¥2.40`（单批 `--budget-cny 0.80`、单题 `¥0.20` / `20` 请求，2026-12-25 官方峰值价 `0.04/2/8`）内，使用 `deepseek-v4-flash`（`thinking="disabled"`、`max_output_tokens=2048`、R8 默认 `C0`、`semantic_config_digest=948b5b80...b4b5`，区别于通用夹具默认摘要 `a46a98fd...c2ba`）顺序跑完 `B1`–`B4` 全部 16 槽：`4/4` 批 `COMPLETED`、**`1/16` 解出**（`B2` `astropy__astropy-6938` 7 请求、`12,725 / 1,036` tokens、`¥0.033738`、S1 `["first"]` 修改 `astropy/io/fits/fitsrec.py`、`2/2` F2P `FAILED→PASSED` + `11/11` P2P `PASSED`、`accepted=true`、`audited=true`）、`207` 请求（`499,233 / 36,306` tokens、`usage_coverage=1.0`、`held_microcny=0`）、峰值保守总费用 **`¥1.288914`**（跨批余 `¥1.111086`；官方余额快照 `¥2.57 → ¥2.14` 净观测降 `¥0.43`，批内差和 `¥0.36`、批间差 `¥0.07`，非账单）、**`13/16` 完成 `checked_sha256 == final_sha256` 字节审计比对（`B3.2`/`B3.4`/`B4.3` 的 `checked_sha256` 为空）、`16/16 CLEANED/owner_sealed` 清理封口**、32 行外部占槽账本 `main16-slots.jsonl`（16 对 `CLAIMED`/`FINISHED`）完整闭合、0 误收、0 `UNKNOWN` 支出。完整私有归档见 `research/continuation_20261225/R8_MAIN16_34FA73D_REPORT.md`。
+  - 在批准跨批硬上限 `¥2.40`（单批 `--budget-cny 0.80`、单题 `¥0.20` / `20` 请求，2026-12-25 官方峰值价 `0.04/2/8`）内，使用 `deepseek-v4-flash`（`thinking="disabled"`、`max_output_tokens=2048`、R8 默认 `C0`、`semantic_config_digest=948b5b80...b4b5`，区别于通用夹具默认摘要 `a46a98fd...c2ba`）顺序跑完 `B1`–`B4` 全部 16 槽：`4/4` 批 `COMPLETED`、**`1/16` 解出**（`B2` `astropy__astropy-6938` 7 请求、`12,725 / 1,036` tokens、`¥0.033738`、S1 `["first"]` 修改 `astropy/io/fits/fitsrec.py`、`2/2` F2P `FAILED→PASSED` + `11/11` P2P `PASSED`、`accepted=true`、`audited=true`）、`207` 请求（`499,233 / 36,306` tokens、`usage_coverage=1.0`、`held_microcny=0`）、峰值保守总费用 **`¥1.288914`**（跨批余 `¥1.111086`）、**`13/16` 完成 `checked_sha256 == final_sha256` 字节审计比对（`B3.2`/`B3.4`/`B4.3` 的 `checked_sha256` 为空）、`16/16 CLEANED/owner_sealed` 清理封口**、32 行外部占槽账本 `main16-slots.jsonl`（16 对 `CLAIMED`/`FINISHED`）完整闭合、0 误收、0 `UNKNOWN` 支出。完整私有归档见 `R8_MAIN16_34FA73D_REPORT.md`。
 
 ### `34fa73d` `main16`（`B1`–`B4`，`C0`）16 题逐题与失败分类汇总
 
@@ -38,13 +50,13 @@
 
 ## 历史快照与底层执行契约
 
-2026-12-23 历史快照（基线 `ae5aca8`／脱敏公开快照 [`e263146`](https://github.com/bbandcc/swe-agent-core/commit/e2631460b2a759e6c4c58cefa2aab20f2db3358d)，双平台托管 CI [`51321975911`](https://github.com/bbandcc/swe-agent-core/actions/runs/51321975911)，`ubuntu-latest` `8m 38s` + `windows-latest` `16m 58s` 双通过；前序快照 `3eef499` 亦过 [`51296350101`](https://github.com/bbandcc/swe-agent-core/actions/runs/51296350101)）：全部 13/13 R6.3 任务均已在本地 Docker Desktop `29.8.2 linux/x86_64` 完成零模型费用生产图闭环；R8 阶段 A 独立 4 题五档对照（`C0`–`C4`，21 题 / 206 请求 / `¥1.378520`）达成 `21/21 CLEANED/owner_sealed` 与零基建故障，五档均 `0/4`，完整摘要见本地私有归档 `research/continuation_20261223/R8_STAGE_A_REPORT.md`。
+2026-12-23 历史快照（基线 `ae5aca8`／脱敏公开快照 [`e263146`](https://github.com/bbandcc/swe-agent-core/commit/e2631460b2a759e6c4c58cefa2aab20f2db3358d)，双平台托管 CI [`51321975911`](https://github.com/bbandcc/swe-agent-core/actions/runs/51321975911)，`ubuntu-latest` `8m 38s` + `windows-latest` `16m 58s` 双通过；前序快照 `3eef499` 亦过 [`51296350101`](https://github.com/bbandcc/swe-agent-core/actions/runs/51296350101)）：全部 13/13 R6.3 任务均已在本地 Docker Desktop `29.8.2 linux/x86_64` 完成零模型费用生产图闭环；R8 阶段 A 独立 4 题五档对照（`C0`–`C4`，21 题 / 206 请求 / `¥1.378520`）达成 `21/21 CLEANED/owner_sealed` 与零基建故障，五档均 `0/4`，完整摘要见本地私有归档 `R8_STAGE_A_REPORT.md`。
 
 原生图默认研究 1 轮。自 `d4d50f2` 起，观测保留轮数、研究轮次、局部重试上限和修复策略均由 `RunConfig` 绑定到 v7 语义摘要。默认摘要兼容历史配置，变更策略须新开运行。自 `f66c51a` 起，双套件均执行 `tests.evaluation.test_native_xarray4094`，隔离安装测试也从 wheel 导入 `agent.evaluation.native_xarray4094`。详见[离线验收与托管 CI 边界](STATUS.md)。
 
-2026-12-14 历史快照（私有基线 `df533d9`／公开快照 `2c0d545`）：Requests 3362、Flask 4045、Pytest 9359、Seaborn 3010、Xarray 4493、Flask 5063、SymPy 14308 共 7 个具体原生生产执行器已分别接通原图/SQLite，其中 Xarray 4493、Flask 5063、SymPy 14308 已统一接入封闭 profile 图终态资源封口（`REVIEWED_NATIVE_SEAL_PROFILES` / `seal_terminal`）；每题均受各自封闭材料、argv、owner 和候选合同限制，不接受任意 repo/argv/`trusted` 开关。对应公开快照 `2c0d545` 已通过 GitHub Actions 双平台托管 CI [`49314852481`](https://github.com/bbandcc/swe-agent-core/actions/runs/49314852481)。逐题实测、中断回收与离线 wheel 验收见本地私有归档 `research/continuation_20261212/LOCAL_CONTINUATION.md`。
+2026-12-14 历史快照（私有基线 `df533d9`／公开快照 `2c0d545`）：Requests 3362、Flask 4045、Pytest 9359、Seaborn 3010、Xarray 4493、Flask 5063、SymPy 14308 共 7 个具体原生生产执行器已分别接通原图/SQLite，其中 Xarray 4493、Flask 5063、SymPy 14308 已统一接入封闭 profile 图终态资源封口（`REVIEWED_NATIVE_SEAL_PROFILES` / `seal_terminal`）；每题均受各自封闭材料、argv、owner 和候选合同限制，不接受任意 repo/argv/`trusted` 开关。对应公开快照 `2c0d545` 已通过 GitHub Actions 双平台托管 CI [`49314852481`](https://github.com/bbandcc/swe-agent-core/actions/runs/49314852481)。逐题实测、中断回收与离线 wheel 验收见本地私有归档 `LOCAL_CONTINUATION.md`。
 
-2026-12-01 历史快照：Requests3362、Flask4045、Pytest9359、Seaborn3010四个具体类型已分别接通原图/SQLite；每个均受自己的固定材料、argv、owner和候选合同限制。输入窗口修复准确源码913e4cd／公开dacd0b7自身五类Mock、双平台CI与172资源独立发行已通过，另补真实pre-GO容器死亡控制，见本地历史归档 `research/expansion-20261113/INPUT_WINDOW_DELIVERY_20261201.md`。后续研究脚本不借用该CI；下方“两执行器”为初始版本记录，不能推断任意任务准入。
+2026-12-01 历史快照：Requests3362、Flask4045、Pytest9359、Seaborn3010四个具体类型已分别接通原图/SQLite；每个均受自己的固定材料、argv、owner和候选合同限制。输入窗口修复准确源码913e4cd／公开dacd0b7自身五类Mock、双平台CI与172资源独立发行已通过，另补真实pre-GO容器死亡控制，见本地历史归档 `INPUT_WINDOW_DELIVERY_20261201.md`。后续研究脚本不借用该CI；下方“两执行器”为初始版本记录，不能推断任意任务准入。
 
 两个具体原生执行器通过`native_graph_factory`复用原Architect→Developer、S1事务、S2有限repair和SQLite。仅支持分别审定的Requests3362历史配方与Flask4045固定双wheel配方；准入只接受两个精确具体类型，不接受任意repo/argv/trusted开关。Windows AppContainer撤销状态保持。
 

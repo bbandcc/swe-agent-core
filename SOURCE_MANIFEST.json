@@ -1,7 +1,7 @@
 {
   "kind": "PUBLIC_CODE_SNAPSHOT",
-  "source_commit": "9046828817e2929404c2e4ffdedf74240a454490",
-  "public_parent": "98f0c9ec03101bcda7baba02da856bb37362160f",
+  "source_commit": "b9578cb783772bf62f6fd0ac2cc54d71a50ad092",
+  "public_parent": "c6f2c9c6461cb08f4207b72958f603126d545938",
   "source_files": {
     ".env.example": {
       "bytes": 1025,
@@ -40,12 +40,12 @@
       "sha256": "59100c59522477a468357774eb0e112b8fc9f8fa7c0752eb41b889b297b402dc"
     },
     "MASTER_PLAN.md": {
-      "bytes": 13106,
-      "sha256": "6e214a9a952f884c21ec95e0434b17c31657d6e98ef2c9d55ba6f851abfd75db"
+      "bytes": 13330,
+      "sha256": "e4150f0e8786bc0cc7535cfc7f4a8df6f1d6b4cbe711c2d71d3a878cc727f109"
     },
     "README.md": {
-      "bytes": 32638,
-      "sha256": "3158cdbd91aa9e92b57127bbf7886ce061d7457081d7d18d9d92e5d97e89ee9e"
+      "bytes": 33966,
+      "sha256": "ebc45ee61da7828f60d3e1ced008a34621324c2e796bb02859bbe1093baaa1c6"
     },
     "UPSTREAM.md": {
       "bytes": 646,
@@ -940,16 +940,16 @@
       "sha256": "91c70c4800e832b23de1796934dd39080fa2815a7bd5242adb20999338a2b166"
     },
     "docs/NATIVE_RESEARCH.md": {
-      "bytes": 14417,
-      "sha256": "f06150edd0ec2708423fda99639891e83787841ad21ea8693a9ec0aee671a86a"
+      "bytes": 15046,
+      "sha256": "d26252c25b9a9bb80ab225ce01fe82bb1dee551e39eef4212be8f6171a077b56"
     },
     "docs/ORCA_HANDOFF.md": {
       "bytes": 5990,
       "sha256": "fc46e27bf9a43cc04bc129db0350307c3be760aa8a1c94c5fd41b3425ac7ffc5"
     },
     "docs/STATUS.md": {
-      "bytes": 39174,
-      "sha256": "486345becde41db46025512a389bfd778a11932dc96deb8b4f51e77cbb0b36e6"
+      "bytes": 40173,
+      "sha256": "8abe8952e003e144d9c2a97e97137fe62b8080356d204d9db82bf212d75f55a2"
     },
     "docs/SWEBENCH.md": {
       "bytes": 5028,
@@ -1388,8 +1388,8 @@
       "sha256": "148886b20384c155317bce659bad8ee1dd38feffb1955f36641f40994502bd77"
     },
     "tests/evaluation/test_pilot_model_protocol.py": {
-      "bytes": 13653,
-      "sha256": "a93234310561575fba30d1144f70e64ea6c5bf2ab2bd1d9d8f17cb044673334d"
+      "bytes": 15278,
+      "sha256": "44d616b9395f7dcd0efc7faeff80f8284380647a5860d2ebaa342df06622768b"
     },
     "tests/evaluation/test_pilot_spend.py": {
       "bytes": 25266,

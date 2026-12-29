@@ -7,7 +7,8 @@ from pathlib import Path
 import unittest
 
 import httpx
-from langchain_core.messages import HumanMessage, ToolMessage
+from langchain_core.runnables import RunnableLambda
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
 from langchain_deepseek import ChatDeepSeek
 from pydantic import SecretStr
@@ -81,6 +82,36 @@ class PilotModelProtocolTests(unittest.TestCase):
 
         pricing = TokenPricing(Decimal("0.3"), Decimal("1.2"), "fixed-fixture-price")
         return settings, pricing, factory, requests
+
+    def test_structured_adapter_rejects_empty_and_wrong_typed_results(self):
+        settings, pricing, _, _ = self.fixture([])
+        raw = AIMessage(content="", tool_calls=[{"name": "ResearchStep", "args": {}, "id": "step"}])
+
+        class Adapter:
+            def __init__(self, response):
+                self.response = response
+
+            def with_structured_output(self, schema, *, include_raw):
+                return RunnableLambda(lambda _: self.response)
+
+        for message, parsed, reason in (
+            (AIMessage(content=""), None, "missing_tool_call"),
+            (raw, None, "empty_structured_output"),
+            (raw, {"hypothesis": "SECRET"}, "schema_validation_error"),
+        ):
+            with self.subTest(reason=reason):
+                adapter = Adapter({"raw": message, "parsed": parsed, "parsing_error": None})
+                runtime = durable_architect_runtime(
+                    settings, 256, pricing, model_factory=lambda *_a, **_kw: adapter,
+                    research_tools=[read_source], load_codebase_structure=lambda: "main.py",
+                )
+                result = runtime.plan_next_step({
+                    "codebase_structure": "main.py",
+                    "implementation_research_scratchpad": [HumanMessage("Fix sum")],
+                })
+                self.assertIsNone(result.value)
+                self.assertEqual(result.error_code, BudgetErrorCode.MODEL_OUTPUT_INVALID)
+                self.assertEqual(result.error, f"Structured output invalid: schema=ResearchStep; reason={reason}.")
 
     def test_sdk_structured_parse_failure_keeps_the_returned_usage(self):
         message = {"content": None, "tool_calls": [{"id": "step", "type": "function",

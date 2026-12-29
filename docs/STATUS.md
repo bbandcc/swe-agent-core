@@ -1,5 +1,11 @@
 # 支持范围与验证状态
 
+## 当前验证基线（2026-12-29）
+
+- 源码 `9046828` 对应[公开提交 c6f2c9c](https://github.com/bbandcc/swe-agent-core/commit/c6f2c9c6461cb08f4207b72958f603126d545938)，父提交 `98f0c9e`，清单 427 项。[main push CI 52457613142](https://github.com/bbandcc/swe-agent-core/actions/runs/52457613142) 首次运行成功，Ubuntu `162278529215`、Windows `162278528814` 均通过 unittest、pytest 和编译门禁。两套件覆盖同一选择（182 个显式目标，1,391+ 用例），跳过项单列。
+- 已离线对齐 ResearchStep 工具提示、结构化失败分类和 compact_plan 的 PlanStatus 约束。没有修复后的实跑数据。C0 默认，R7 与 C5–C10 关闭。
+- 本次展示文档、提示文件 LF 规范化和 P2 防御分支测试待自身双平台 CI 独立核验。
+
 ## 当前有效状态（2026-12-29，R10 `8d14788` C8 固定四题）
 
 - [公开快照 98f0c9e](https://github.com/bbandcc/swe-agent-core/commit/98f0c9ec03101bcda7baba02da856bb37362160f) 的 main push [CI 52339679056](https://github.com/bbandcc/swe-agent-core/actions/runs/52339679056) 在 Ubuntu 和 Windows 均成功。
@@ -161,7 +167,7 @@ uv run --locked python -m tests.test_s5d2_ci_contract --suite pytest
 uv run --locked python -m compileall -q agent tests
 ```
 
-支持选择（`177` 项显式目标，Wave 7D 本地门禁双套件各 `1,316/1,316`）保留历史测试源码，但不执行已撤回的Windows任务通道。平台或能力skip必须单列。没有检查的编辑为UNVERIFIED，可信fixture执行不是沙箱。源码pilot CLI需要源码中的锁文件、任务和身份，不是wheel中的console入口。
+当前支持选择有 `182` 项显式目标。本轮离线核对中，`unittest` 与 `pytest` 已完成本轮本地全量离线执行，各收集 `1,414` 项，各 `1,392` 通过、`22` 跳过、`0` 失败。仅本收口提交自身的双平台托管 CI 待验证。支持选择保留历史测试源码，但不执行已撤回的Windows任务通道。平台或能力skip必须单列。没有检查的编辑为UNVERIFIED，可信fixture执行不是沙箱。源码pilot CLI需要源码中的锁文件、任务和身份，不是wheel中的console入口。
 
 ## 未承诺范围
 
