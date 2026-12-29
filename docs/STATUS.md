@@ -1,6 +1,12 @@
 # 支持范围与验证状态
 
-## 当前有效状态（2026-12-28，R10 C6 固定四题）
+## 当前有效状态（2026-12-29，R10 `8d14788` C8 固定四题）
+
+- [公开快照 98f0c9e](https://github.com/bbandcc/swe-agent-core/commit/98f0c9ec03101bcda7baba02da856bb37362160f) 的 main push [CI 52339679056](https://github.com/bbandcc/swe-agent-core/actions/runs/52339679056) 在 Ubuntu 和 Windows 均成功。
+- 唯一 C8 开启思考并应用 `compact_plan_v1`，输出上限 4096。计划、启动、完成各 4 题，**解决 0/4，排除 0**。两题计划提取截断，两题结构化输出拒收，均停在 Architect。四题均 `CLEANED/owner_sealed`，无编辑或原生验收。
+- 13 请求保守结算 ¥0.210108，含预留峰值 ¥0.245698，未决 0。本轮与下列历史快照及其他评测各用独立分母。C0 保持默认，C6–C10 关闭。
+
+## 历史快照（2026-12-28，R10 C6 固定四题）
 
 - [公开快照 d0d0369](https://github.com/bbandcc/swe-agent-core/commit/d0d03691f9f1acfcdf365af3cec23f0853eb604c) 的 main push [CI 52199531681](https://github.com/bbandcc/swe-agent-core/actions/runs/52199531681) 在 Ubuntu 和 Windows 均成功。
 - C6 开启思考，输出上限 4096。计划、启动、完成各 4 题，**解决 0/4，排除 0**。四题末次 Architect 输出均触顶，记录 `model_output_truncated`，无编辑或原生验收。四题均 `CLEANED/owner_sealed`，批次能在单题失败后继续。

@@ -1,9 +1,11 @@
 """Synthetic graph runs through SDK and HTTP doubles only."""
+import hashlib
 import json
 
 import httpx
 
 from tests.evaluation.test_r8_runner import R8Fixture
+from tests.evaluation.test_r8_terminal import latest_checkpoint
 
 
 class ArchitectArms(R8Fixture):
@@ -60,19 +62,78 @@ class ArchitectArms(R8Fixture):
         self.assertEqual((row["edits"], row["resolved"], row["seal"]), ((), False, "owner_sealed"))
         self.assertEqual(report["api_requests"], 4)
         self.assertEqual(row["reason"], "model_output_invalid")
+        runtime = next(self.out.glob("*/runtime"))
+        events = [json.loads(line) for line in (runtime / "events.jsonl").read_bytes().splitlines()]
+        model_failures = [e for e in events if e["event_type"] == "model" and e["status"] == "failed"]
+        expected_message = "Repository plan rejected: reason=plan_status; task_index=none."
+        self.assertEqual(len(model_failures), 1)
+        self.assertEqual(model_failures[0]["error"]["code"], "model_output_invalid")
+        self.assertEqual(model_failures[0]["error"]["message_digest"],
+                         hashlib.sha256(json.dumps(expected_message, ensure_ascii=False).encode("utf-8")).hexdigest())
+        self.assertEqual(row["requests"][-1]["stage"], "extract_implementation_plan")
+        self.assertEqual(report["stage_usage"]["extract_implementation_plan"]["requests"], 1)
+        self.assertEqual(report["stage_usage"]["research"]["requests"], 0)
+        self.assertEqual(report["stage_usage"]["edit"]["requests"], 0)
+        record = json.loads(next((runtime / "records").glob("*.json")).read_bytes())
+        with latest_checkpoint(runtime, record["identity"]["thread_id"]) as cp:
+            values = cp["channel_values"]
+            self.assertEqual(values["runtime_message"], expected_message)
+            self.assertFalse(values.get("retry_plan", False))
+
+    def test_first_step_plain_markdown_without_tool_call_fails_closed_and_seals(self):
+        self.replies = iter(["## Analysis\nprivate-markdown-body\n## Verdict\nHypothesis: inspect core.py"] * 4)
+        self.finish = "stop"
+        report = self.invoke("C8", "0.131072")
+        row = report["trials"][0]
+        self.assertEqual((report["api_requests"], report["resolved"], report["held_microcny"]), (1, 0, 0))
+        self.assertEqual((row["reason"], row["edits"], row["cleanup"], row["seal"]),
+                         ("model_output_invalid", (), "CLEANED", "owner_sealed"))
+        wire = json.loads(self.calls[0].content)
+        self.assertEqual(wire["tool_choice"], "required")
+        self.assertEqual(wire["thinking"], {"type": "enabled"})
+        first_prompt = "\n".join(m["content"] for m in wire["messages"])
+        for forbidden in ("## Analysis", "## Reasoning", "## Verdict", "Hypothesis:"):
+            self.assertNotIn(forbidden, first_prompt)
+        self.assertIn("ResearchStep", first_prompt)
+        runtime = next(self.out.glob("*/runtime"))
+        failures = [e for e in map(json.loads, (runtime / "events.jsonl").read_bytes().splitlines())
+                    if e["event_type"] == "model" and e["status"] == "failed"]
+        expected_message = "Structured output invalid: schema=ResearchStep; reason=missing_tool_call."
+        self.assertEqual(len(failures), 1)
+        self.assertEqual(row["requests"][0]["stage"], "plan_next_step")
+        self.assertEqual(report["stage_usage"]["plan_next_step"]["requests"], 1)
+        self.assertEqual(failures[0]["error"]["code"], "model_output_invalid")
+        self.assertEqual(failures[0]["error"]["message_digest"],
+                         hashlib.sha256(json.dumps(expected_message, ensure_ascii=False).encode("utf-8")).hexdigest())
+        record = json.loads(next((runtime / "records").glob("*.json")).read_bytes())
+        with latest_checkpoint(runtime, record["identity"]["thread_id"]) as cp:
+            self.assertEqual(cp["channel_values"]["runtime_message"], expected_message)
+        for path in self.out.rglob("*"):
+            if path.is_file():
+                self.assertNotIn(b"private-markdown-body", path.read_bytes())
 
     def test_check_only(self):
         calls = self.run_one("C7")
-        self.assertIn("one short reason", str(calls[1]["messages"]))
+        check_prompt = str(calls[1]["messages"])
+        self.assertIn("one short reason", check_prompt)
+        self.assertIn("ResearchEvaluation", check_prompt)
         self.assertIn("ResearchEvaluation", str(calls[1]["tools"]))
         self.assertIn("Example only", str(calls[3]["messages"]))
 
     def test_plan_only(self):
         calls = self.run_one("C8")
-        self.assertIn("critic research evaluator", str(calls[1]["messages"]))
+        first_prompt = str(calls[0]["messages"])
+        for forbidden in ("## Analysis", "## Reasoning", "## Verdict", "Hypothesis:"):
+            self.assertNotIn(forbidden, first_prompt)
+        self.assertIn("ResearchStep", first_prompt)
+        check_prompt = str(calls[1]["messages"])
+        self.assertIn("critic research evaluator", check_prompt)
+        self.assertIn("ResearchEvaluation", check_prompt)
         plan = str(calls[3]["messages"])
-        for term in ("UNTRUSTED", "core.py", "symbol", "byte offset", "insufficient", "no_changes"):
+        for term in ("UNTRUSTED", "core.py", "symbol", "byte offset", "no_changes",
+                     "already fully implemented", "Never use `no_changes` to report research gaps"):
             self.assertIn(term, plan)
+        self.assertNotIn("If evidence is insufficient", plan)
         self.assertNotIn("Example only", plan)
         self.assertEqual(calls[3]["response_format"], {"type": "json_object"})
         self.assertTrue(all(r["max_tokens"] == 4096 for r in calls))

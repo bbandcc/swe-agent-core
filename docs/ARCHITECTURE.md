@@ -67,11 +67,11 @@ Architect 和 Developer 将 SDK 的 `LengthFinishReasonError` 和返回消息的
 | 档位 | 唯一变化 |
 | --- | --- |
 | C7 | 假设检查只判断相关性、是否重复并给简短理由。 |
-| C8 | 精简计划提示，保留原 JSON 契约、路径、符号和定位证据要求。缺证不得猜测或宣称已完成。 |
+| C8 | 精简计划提示，与 `extract_implementation_plan.md` 和 `PlanStatus` 契约一致：仅当目标行为已完全实现于仓库时返回 `no_changes`，不得以 `no_changes` 报告调研缺口；其余情况基于已核实文件与符号输出最小 `ready` 原子编辑计划，并保留 `validate_repository_plan` 对 `no_changes` 的不可重试拒收不变量。 |
 | C9 | 仅压缩 Architect 的工具视图。搜索结果与文本镜像完全相同时保留结构化结果。读取按路径、视图、版本、总字节数分组，核对哈希和实际重叠字节，较早片段可引用较新完整页。保留调用、定位、截断和不可信标记。原始记录和 Developer 输入策略不变。 |
 | C10 | 仅计划提取上限 6144，其余 4096。启跑按最坏请求预留 147456 微元。阶段由代码绑定，工厂、请求和结算按同一阶段核对。 |
 
-新档位按 Architect 节点名报告用量，Developer 沿用 research/edit。历史档位保留 architect 汇总和原语义摘要。截断依旧失败，费用未知仍停批。离线用例见 [图与请求](../tests/evaluation/test_r10_architect.py)、[证据投影](../tests/evaluation/test_r10_evidence.py) 和 [预算边界](../tests/evaluation/test_r10_spend.py)。
+新档位按 Architect 节点名报告用量，Developer 沿用 research/edit。历史档位保留 architect 汇总和原语义摘要。Architect 结构化节点（`plan_next_step`、`check_research_step` 及 `compact_check`）统一要求仅通过结构化工具调用返回对象，移除冲突的纯文本 Markdown 分节模板；`invoke_structured` 零隐藏重试、保留完整用量与摘要，并以固定无密原因码（`missing_tool_call`、`invalid_tool_call`、`unexpected_tool_call`、`schema_validation_error`、`empty_structured_output`）归类为 `MODEL_OUTPUT_INVALID`。截断依旧失败，费用未知仍停批。离线用例见 [图与请求](../tests/evaluation/test_r10_architect.py)、[证据投影](../tests/evaluation/test_r10_evidence.py) 和 [预算边界](../tests/evaluation/test_r10_spend.py)。
 
 ### R7 配置与 v7 语义摘要兼容性
 

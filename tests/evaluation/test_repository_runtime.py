@@ -97,6 +97,60 @@ class RepositoryRuntimeTests(unittest.TestCase):
                            "additional_context", "line number or byte offset"):
                 self.assertIn(phrase, prompt)
 
+    def test_structured_prompts_and_compact_plan_contracts_have_no_contradictions(self):
+        from helpers.prompts import markdown_to_prompt_template
+
+        plan_next = markdown_to_prompt_template("agent/architect/prompts/plan_next_step_prompt.md")
+        plan_next_text = "\n".join(
+            m.content for m in plan_next.format_messages(
+                implementation_research_scratchpad=[], codebase_structure="src/a.py"
+            )
+        )
+        for forbidden in ("## Analysis", "## Reasoning", "## Verdict", "Hypothesis:",
+                          "Your output should follow this structure"):
+            self.assertNotIn(forbidden, plan_next_text)
+        self.assertIn("ResearchStep", plan_next_text)
+        self.assertIn("workspace-relative", plan_next_text)
+
+        for path in ("agent/architect/prompts/check_research_already_explored.md",
+                     "agent/architect/prompts/compact_check.md"):
+            template = markdown_to_prompt_template(path)
+            rendered = "\n".join(m.content for m in template.format_messages(implementation_research_scratchpad=[]))
+            for forbidden in ("## Analysis", "## Reasoning", "## Verdict", "Hypothesis:"):
+                self.assertNotIn(forbidden, rendered)
+            self.assertIn("ResearchEvaluation", rendered)
+
+        compact_plan = markdown_to_prompt_template("agent/architect/prompts/compact_plan.md")
+        compact_plan_text = "\n".join(
+            m.content for m in compact_plan.format_messages(
+                research_findings=[], codebase_structure="src/a.py", output_format="{}"
+            )
+        )
+        self.assertNotIn("If evidence is insufficient", compact_plan_text)
+        self.assertIn("already fully implemented", compact_plan_text)
+        self.assertIn("Never use `no_changes` to report research gaps", compact_plan_text)
+        self.assertIn("ready", compact_plan_text)
+
+    def test_no_changes_plan_is_non_retryable_plan_status_rejection(self):
+        from agent.architect.runtime import InvalidPlanFormat
+        from agent.common.entities import ImplementationPlan
+        from langchain_core.output_parsers import JsonOutputParser
+
+        reply = json.dumps({"status": "no_changes", "no_change_reason": "insufficient evidence", "tasks": []})
+        with tempfile.TemporaryDirectory() as directory:
+            runtime, sent, _ = self.sdk_runtime(directory, reply=reply, json_plan=True)
+            result = runtime.architect.extract_implementation_plan({
+                "research_findings": [HumanMessage(content="Findings")],
+                "codebase_structure": "repository",
+                "output_format": JsonOutputParser(pydantic_object=ImplementationPlan).get_format_instructions(),
+            })
+            self.assertEqual(len(sent), 1)
+            self.assertIsNone(result.value)
+            self.assertNotIsInstance(result, InvalidPlanFormat)
+            self.assertEqual(result.error_code.value, "model_output_invalid")
+            self.assertEqual(result.error, "Repository plan rejected: reason=plan_status; task_index=none.")
+            self.assertEqual(result.usage.input_tokens, 10)
+
     def assert_file_view(self, source, start, research, *, task="Update code", context="", study=False):
         with tempfile.TemporaryDirectory() as directory:
             runtime, sent, _ = self.sdk_runtime(directory,

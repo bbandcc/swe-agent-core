@@ -15,5 +15,7 @@ Your evaluation process follows these key steps:
    - Understand if next research step hasn't been explored already
    - Understand if the next research step is connected to the goal completing the task the human gave at the begining of the interaction
 
+Return your evaluation ONLY by invoking the `ResearchEvaluation` structured tool call (`is_valid` and `reasoning`); do not output plain-text prose or Markdown sections.
+
 # Placeholder
 {implementation_research_scratchpad}

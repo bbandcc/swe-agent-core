@@ -54,6 +54,26 @@ def _unique_fields(pairs):
     return fields
 
 
+def _structured_failure_reason(schema: type, result: dict[str, Any]) -> str:
+    raw = result["raw"]
+    tool_calls = getattr(raw, "tool_calls", None) or ()
+    invalid_calls = getattr(raw, "invalid_tool_calls", None) or ()
+    if invalid_calls:
+        reason = "invalid_tool_call"
+    elif not tool_calls:
+        reason = "missing_tool_call"
+    elif not any(
+        isinstance(call, dict) and call.get("name") == schema.__name__
+        for call in tool_calls
+    ):
+        reason = "unexpected_tool_call"
+    elif result.get("parsing_error") is not None or result.get("parsed") is not None:
+        reason = "schema_validation_error"
+    else:
+        reason = "empty_structured_output"
+    return f"Structured output invalid: schema={schema.__name__}; reason={reason}."
+
+
 @dataclass(frozen=True, slots=True)
 class ArchitectRuntime:
     plan_next_step: Callable[[RunnableInput], ResearchStep]
@@ -182,13 +202,14 @@ def durable_architect_runtime(
         result = invoke_model(pricing, lambda: runnable.invoke(values))
         if isinstance(result, ModelCallResult):
             return result
-        if result.get("parsing_error") is not None or result.get("parsed") is None:
+        parsed = result.get("parsed")
+        if result.get("parsing_error") is not None or not isinstance(parsed, schema):
             return capture_model_failure(
                 result["raw"],
                 pricing,
-                result.get("parsing_error") or "Structured model output was empty.",
+                _structured_failure_reason(schema, result),
             )
-        return capture_model_result(result["parsed"], result["raw"], pricing)
+        return capture_model_result(parsed, result["raw"], pricing)
 
     def invoke_extract(values):
         model = model_for(values, extraction=True)

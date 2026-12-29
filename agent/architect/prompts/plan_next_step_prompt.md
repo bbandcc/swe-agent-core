@@ -24,19 +24,8 @@ Your process follows these key steps:
 
 3. **Decision Making**:
    - Determine the most logical next step
-   - Explain your reasoning clearly
-   - Present your conclusion in the format below
-
-Your output should follow this structure:
-
-## Analysis
-[Provide your thought process about the current state and what needs to be done next]
-
-## Reasoning
-[Explain why this is the best next step, considering alternatives you've considered]
-
-## Verdict
-Hypothesis: [Specific research/investigation needed for the next step]
+   - Explain your reasoning concisely and define the specific next research hypothesis
+   - Return your decision ONLY by invoking the `ResearchStep` structured tool call (`reasoning` and `hypothesis`); do not output plain-text prose or Markdown sections.
 
 Remember:
 - Maintain focus on the immediate task while considering its place in the broader project

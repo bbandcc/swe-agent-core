@@ -92,10 +92,101 @@ class PilotModelProtocolTests(unittest.TestCase):
         result = runtime.plan_next_step({"codebase_structure": "main.py",
                                         "implementation_research_scratchpad": [HumanMessage("Fix sum")]})
         self.assertEqual(result.error_code, BudgetErrorCode.MODEL_OUTPUT_INVALID)
+        self.assertEqual(
+            result.error,
+            "Structured output invalid: schema=ResearchStep; reason=schema_validation_error.",
+        )
         self.assertEqual(result.usage.status, UsageStatus.KNOWN)
         self.assertEqual(result.usage.total_tokens, 20)
         self.assertEqual(requests[0]["max_tokens"], 256)
         self.assertEqual(requests[0]["thinking"], {"type": "disabled"})
+
+    def test_sdk_structured_missing_tool_call_plain_markdown_fails_closed_with_safe_reason(self):
+        plain_markdown = {"content": "## Analysis\nSECRET_MARKDOWN\n## Verdict\nHypothesis: inspect main.py"}
+        settings, pricing, factory, requests = self.fixture([plain_markdown, plain_markdown])
+        runtime = durable_architect_runtime(settings, 256, pricing,
+            model_factory=factory, research_tools=[read_source],
+            load_codebase_structure=lambda: "main.py")
+        plan_result = runtime.plan_next_step({"codebase_structure": "main.py",
+                                              "implementation_research_scratchpad": [HumanMessage("Fix sum")]})
+        check_result = runtime.check_research_step({"implementation_research_scratchpad": [HumanMessage("Fix sum")]})
+        self.assertEqual(len(requests), 2)
+        for result, schema_name in ((plan_result, "ResearchStep"), (check_result, "ResearchEvaluation")):
+            self.assertIsNone(result.value)
+            self.assertEqual(result.error_code, BudgetErrorCode.MODEL_OUTPUT_INVALID)
+            self.assertEqual(result.error, f"Structured output invalid: schema={schema_name}; reason=missing_tool_call.")
+            self.assertNotIn("SECRET_MARKDOWN", repr(result))
+            self.assertEqual(result.usage.status, UsageStatus.KNOWN)
+            self.assertEqual(result.usage.total_tokens, 20)
+
+    def test_sdk_structured_failure_classification_is_secret_free_and_keeps_unknown_usage(self):
+        cases = (
+            ("invalid_tool_call", {"content": None, "tool_calls": [{"id": "c1", "type": "function",
+                "function": {"name": "ResearchStep", "arguments": "{SECRET_BAD_JSON"}}]}, "SECRET_BAD_JSON"),
+            ("unexpected_tool_call", {"content": None, "tool_calls": [{"id": "c2", "type": "function",
+                "function": {"name": "SECRET_OTHER_TOOL",
+                             "arguments": json.dumps({"reasoning": "r", "hypothesis": "h"})}}]}, "SECRET_OTHER_TOOL"),
+            ("schema_validation_error", {"content": None, "tool_calls": [{"id": "c3", "type": "function",
+                "function": {"name": "ResearchStep",
+                             "arguments": json.dumps({"reasoning": "SECRET_FIELD_VAL"})}}]}, "SECRET_FIELD_VAL"),
+        )
+        for expected_reason, message, secret in cases:
+            with self.subTest(reason=expected_reason):
+                settings, pricing, factory, requests = self.fixture([message])
+                runtime = durable_architect_runtime(settings, 256, pricing,
+                    model_factory=factory, research_tools=[read_source],
+                    load_codebase_structure=lambda: "main.py")
+                result = runtime.plan_next_step({"codebase_structure": "main.py",
+                                                 "implementation_research_scratchpad": [HumanMessage("Fix sum")]})
+                self.assertEqual(len(requests), 1)
+                self.assertIsNone(result.value)
+                self.assertEqual(result.error_code, BudgetErrorCode.MODEL_OUTPUT_INVALID)
+                self.assertEqual(result.error, f"Structured output invalid: schema=ResearchStep; reason={expected_reason}.")
+                self.assertNotIn(secret, result.error)
+                self.assertNotIn(secret, repr(result))
+                self.assertEqual(result.usage.status, UsageStatus.KNOWN)
+
+        def missing_usage_and_length(finish_reason, usage):
+            requests = []
+            def provider(request):
+                requests.append(json.loads(request.content))
+                payload = {
+                    "id": "fixture-response", "object": "chat.completion", "created": 1,
+                    "model": "deepseek-flash", "choices": [{"index": 0,
+                        "message": {"role": "assistant", "content": "## Analysis\nplain text"},
+                        "finish_reason": finish_reason}],
+                }
+                if usage is not None:
+                    payload["usage"] = usage
+                return httpx.Response(200, json=payload)
+            client = httpx.Client(transport=httpx.MockTransport(provider))
+            self.addCleanup(client.close)
+            settings = ModelSettings("deepseek", "deepseek-flash", "https://api.deepseek.com",
+                                     SecretStr("local-fixture-key"))
+            def factory(settings, *, max_output_tokens, request_timeout_seconds, max_retries):
+                return ChatDeepSeek(model=settings.model, base_url=settings.base_url,
+                    api_key=settings.api_key, max_tokens=max_output_tokens,
+                    timeout=request_timeout_seconds, max_retries=max_retries,
+                    extra_body={"thinking": {"type": "disabled"}}, http_client=client)
+            pricing = TokenPricing(Decimal("0.3"), Decimal("1.2"), "fixed-fixture-price")
+            runtime = durable_architect_runtime(settings, 256, pricing,
+                model_factory=factory, research_tools=[read_source],
+                load_codebase_structure=lambda: "main.py")
+            return runtime.plan_next_step({"codebase_structure": "main.py",
+                "implementation_research_scratchpad": [HumanMessage("Fix sum")]}), requests
+
+        unknown_result, unknown_reqs = missing_usage_and_length("stop", None)
+        self.assertEqual(len(unknown_reqs), 1)
+        self.assertEqual(unknown_result.error_code, BudgetErrorCode.MODEL_OUTPUT_INVALID)
+        self.assertEqual(unknown_result.error, "Structured output invalid: schema=ResearchStep; reason=missing_tool_call.")
+        self.assertEqual(unknown_result.usage.status, UsageStatus.UNKNOWN)
+
+        truncated_result, truncated_reqs = missing_usage_and_length(
+            "length", {"prompt_tokens": 12, "completion_tokens": 256, "total_tokens": 268}
+        )
+        self.assertEqual(len(truncated_reqs), 1)
+        self.assertEqual(truncated_result.error_code, BudgetErrorCode.MODEL_OUTPUT_TRUNCATED)
+        self.assertEqual(truncated_result.usage.status, UsageStatus.KNOWN)
 
     def test_sdk_research_tool_exchange_uses_the_injected_schema_and_paired_evidence(self):
         call = {"content": None, "tool_calls": [{"id": "read-1", "type": "function",
