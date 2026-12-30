@@ -129,8 +129,14 @@ class RunConfig:
     format_retry_limit: int = 0
     thinking_mode: Literal["disabled", "enabled"] = "disabled"
     architect_variant: ArchitectVariant | None = None
+    compact_exchanges: bool = False
 
     def __post_init__(self) -> None:
+        if type(self.compact_exchanges) is not bool or self.compact_exchanges and (
+            self.research_round_limit != 2 or self.thinking_mode != "disabled"
+            or self.model_max_output_tokens != 2048
+        ):
+            raise RunConfigError(RunConfigErrorCode.INVALID_VALUE, "Invalid compact research policy.")
         if self.architect_variant is not None and (
             type(self.architect_variant) is not ArchitectVariant or self.thinking_mode != "enabled"
             or self.model_max_output_tokens != 4096 or self.format_retry_limit or self.local_retry_limit

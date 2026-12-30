@@ -209,6 +209,10 @@ def run_supported(suite):
 
 
 class ContinuousIntegrationContractTests(unittest.TestCase):
+    def test_architecture_tracks_supported_target_count(self):
+        architecture = (ROOT / "docs/ARCHITECTURE.md").read_text(encoding="utf-8")
+        self.assertIn(f"完整支持套件（{len(SUPPORTED_TARGETS)} 目标）", architecture)
+
     def test_readme_and_contributing_share_the_supported_development_gates(self):
         for name in ("README.md", "CONTRIBUTING.md"):
             text = (ROOT / name).read_text(encoding="utf-8")

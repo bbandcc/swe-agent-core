@@ -38,6 +38,25 @@ class ArchitectArms(R8Fixture):
             self.assertEqual(held["microcny"], 2*policy["max_input_tokens"] + 8*policy["max_output_tokens"])
             self.assertEqual(held["microcny"], paid["released_microcny"] + paid["microcny"])
 
+    def test_c11_preserves_search_and_read_in_native_plan(self):
+        replies = list(self.panel_replies(inspect_file=True))
+        replies.insert(2, ("search_keyword_in_directory", {"directory": ".", "search_term": "solve"}))
+        self.replies = iter(replies)
+        self.finish = "stop"
+        report = self.invoke("C11", "0.114688")
+        self.assertEqual(report["resolved"], 1, report["trials"][0])
+        self.assertTrue(report["policy"]["compact_exchanges"])
+        requests = [json.loads(r.content) for r in self.calls]
+        self.assertTrue(all(r["max_tokens"] == 2048 and r["thinking"]["type"] == "disabled"
+                            for r in requests))
+        plan = requests[4]["messages"]
+        evidence = [m["content"] for m in plan if m["content"].startswith("[UNTRUSTED EVIDENCE]")]
+        search, page = [json.loads(text.partition("\ncontent: ")[2]) for text in evidence]
+        self.assertTrue(search["results"])
+        self.assertNotIn("content", search)
+        self.assertIn("solve", page["content"])
+        self.assertNotIn("CONTEXT OMITTED", str(plan))
+
     def test_projected_search_reaches_plan(self):
         replies = list(self.panel_replies(inspect_file=True))
         replies[2] = ("search_keyword_in_directory", {"directory": ".", "search_term": "solve"})

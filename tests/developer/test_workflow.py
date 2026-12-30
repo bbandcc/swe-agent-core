@@ -1048,6 +1048,7 @@ class DeveloperWorkflowTests(unittest.TestCase):
             file_content="x = 1\n",
             codebase_structure="app.py",
             additional_context="",
+            verification_feedback="",
             atomic_implementation_research=[],
         )
         rendered_research = "\n".join(str(m.content) for m in research_messages)

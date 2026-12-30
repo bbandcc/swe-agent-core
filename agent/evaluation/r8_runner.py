@@ -165,6 +165,8 @@ def _run_batch(args, approval, ledger):
             budget_microcny=approval.budget, trial_limit_microcny=TRIAL_LIMIT_MICROCNY,
             panel={p.task_id: dict(base_commit=sha, image=p.image) for p, sha in selected},
         )
+        if base.compact_exchanges:
+            manifest["policy"]["compact_exchanges"] = True
         if base.architect_variant:
             manifest["policy"].update(base.architect_variant.metadata())
         if base.thinking_mode != "disabled":

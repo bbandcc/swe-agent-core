@@ -135,6 +135,16 @@ class RunnerTests(unittest.TestCase):
         json.dumps(report, allow_nan=False)
         return report
 
+    def test_c11_explicit_two_round_compact_arm(self):
+        baseline = self.run_cli("--dry-run")
+        self.assertEqual(baseline["arm"], "C0")
+        report = self.run_cli("--fake-model", "--arm", "C11")
+        self.assertEqual(report["policy"], dict(baseline["policy"], research_round_limit=2,
+                         compact_exchanges=True, thinking_mode="disabled", max_output_tokens=2048))
+        self.assertEqual(report["observed_rounds"], [2, 2])
+        self.assertEqual(self.run_cli("--real", "--arm", "C11", "--cohort", "main16",
+                                      "--batch", "B1")["reason"], "invalid_main_batch")
+
     def test_c6_isolated_thinking_policy(self):
         plans = [self.run_cli("--dry-run", "--arm", f"C{i}") for i in range(6)]
         report = self.run_cli("--fake-model", "--arm", "C6")

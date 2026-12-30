@@ -3,20 +3,20 @@ from dataclasses import dataclass, replace
 import hashlib
 import json
 import math
-import re
 from pathlib import Path
 from collections.abc import Callable
 
 from langchain_core.messages import BaseMessage
 
 from agent.architect.runtime import ArchitectRuntime, InvalidPlanFormat, durable_architect_runtime
+from agent.developer.feedback import feedback_view
 from agent.developer.runtime import DeveloperRuntime, durable_developer_runtime
 from agent.evaluation.model_stage import ARCHITECT_STAGES, EXTRACT, ModelStage, current_stage
 from agent.evaluation.repository_candidate import CandidatePolicy
 from agent.evaluation.repository_scope import MAX_SCOPE_BYTES, inject_repository_scope
 from agent.evaluation.repository_plan import validate_repository_plan
 from agent.evaluation.repository_context import (
-    ContextBudgetError, file_window_start, load_structure, project_research_context, research_tools,
+    ContextBudgetError, file_window_bounds, load_structure, project_research_context, research_tools,
 )
 from agent.runtime.architect_variant import ArchitectVariant
 from agent.runtime.budget import BudgetErrorCode
@@ -66,11 +66,11 @@ def _excerpt(value: str, limit: int, kind: str, *, values: dict | None = None) -
     raw = value.encode("utf-8")
     if len(raw) <= limit:
         return value
-    start = file_window_start(values, raw, limit) if values and kind == "FILE" else 0
+    start, end = file_window_bounds(values, raw, limit) if values and kind == "FILE" else (0, limit)
     # A centered window can land inside a multi-byte code point at either edge.
     while start and raw[start] & 0xC0 == 0x80:
         start -= 1
-    end = min(start + limit, len(raw))
+    end = min(start + limit, end)
     while end < len(raw) and raw[end] & 0xC0 == 0x80:
         end -= 1
     content = raw[start:end].decode("utf-8")
@@ -79,68 +79,16 @@ def _excerpt(value: str, limit: int, kind: str, *, values: dict | None = None) -
             + content + "\n[INCOMPLETE VIEW: use repository tools to inspect remaining byte ranges; this is not the complete file.]")
 
 
-def _feedback_view(feedback: dict) -> str:
-    """Budget the JSON string again as an escaped field of the outer model view."""
-    def compact(value):
-        return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-
-    def size():
-        return len(compact(compact(view)).encode())
-
-    view = dict(diagnostic_data_trust="untrusted", attempt=feedback.get("attempt", 0),
-                status=feedback.get("status"), truncated=True, case_ids=[])
-    states = {}
-    aliases = {}
-    statuses = {"pass": "passed", "fail": "failed", "timeout": "error", "execution_error": "error"}
-    for phase in ("baseline", "post"):
-        counts = dict(passed=0, failed=0, error=0, not_run=0)
-        states[phase] = {}
-        for result in feedback.get(phase + "_results", []):
-            for case in result.get("cases") or [result]:
-                status = statuses.get(case["status"], case["status"])
-                status = status if status in counts else "not_run"
-                counts[status] += 1
-                if "case_id" in case:
-                    key = case["case_id"]
-                    # Native observer IDs are already anonymous. Never forward arbitrary test names.
-                    match = re.fullmatch(r"(?:test_observer::test_case\[)?(c[0-9]{4,8})\]?", key)
-                    alias = match[1] if match else aliases.setdefault(key, f"anon{len(aliases)}")
-                    states[phase][alias] = status
-        view[phase] = counts
-
-    if "local_edit" in feedback:
-        local = feedback["local_edit"]
-        view["local_edit"] = {k: local[k] for k in ("code", "attempt", "message", "parse_subcode",
-                                                     "match_count", "match_lines") if k in local}
-        excerpt = local.get("excerpt")
-        if isinstance(excerpt, str) and excerpt:
-            # Leave room for changed case IDs as well as the local source window.
-            limit = min(992, size() + 448)
-            width = min(448, len(excerpt))
-            while width:
-                start = (len(excerpt) - width) // 2 if local.get("code") == "match_not_found" else 0
-                view["local_edit"]["excerpt"] = excerpt[start:start + width]
-                if size() <= limit:
-                    break
-                width //= 2
-    if size() > 1024:
-        raise ContextBudgetError("Combined runtime inputs exceed the model-view budget.")
-    before, after = states["baseline"], states["post"]
-    changed = [key for key in after if key in before and before[key] != after[key]]
-    failures = [key for key in after if after[key] in ("failed", "error")]
-    for key in dict.fromkeys(changed + failures):
-        view["case_ids"].append(key)
-        if size() > 1024:
-            view["case_ids"].pop()
-            break
-    return compact(view)
-
-
 def _view(values: dict, thinking_mode: str, *, compact_evidence=False) -> dict:
     projected = dict(values)
     feedback = values.get("verification_feedback")
-    if feedback and ("baseline_results" in feedback or "post_results" in feedback):
-        projected["verification_feedback"] = _feedback_view(feedback)
+    if isinstance(feedback, str):
+        if len(json.dumps(feedback, ensure_ascii=False).encode()) > 1024:
+            raise ContextBudgetError("Combined runtime inputs exceed the model-view budget.")
+    elif feedback and "atomic_implementation_research" in values:
+        projected["verification_feedback"] = feedback_view(feedback)
+    elif feedback and ("baseline_results" in feedback or "post_results" in feedback):
+        projected["verification_feedback"] = feedback_view(feedback, include_local=True)
     elif feedback and "local_edit" in feedback:
         # Keep C3's dictionary shape and excerpt within the same field allowance.
         local = dict(feedback["local_edit"])
@@ -203,7 +151,8 @@ def build_repository_runtimes(settings, workspace_root: Path, *, model_factory,
                               secret_filter=None, access_policy: WorkspaceAccessPolicy | None = None,
                               model_request_timeout_seconds: float = 45.0, json_plan: bool = False,
                               max_output_tokens: int = 2048, thinking_mode: str = "disabled",
-                              architect_variant: ArchitectVariant | None = None) -> RepositoryRuntimes:
+                              architect_variant: ArchitectVariant | None = None,
+                              compact_exchanges: bool = False) -> RepositoryRuntimes:
     """Create lazy model seams; caller supplies the final guarded HTTP client.
 
     Partial views affect only model inputs; S1 receives the original working
@@ -212,6 +161,10 @@ def build_repository_runtimes(settings, workspace_root: Path, *, model_factory,
     """
     if type(max_output_tokens) is not int or max_output_tokens not in (2048, 4096):
         raise ValueError("Invalid repository output allowance.")
+    if type(compact_exchanges) is not bool or compact_exchanges and (
+        thinking_mode != "disabled" or max_output_tokens != 2048
+    ):
+        raise ValueError("Invalid compact research policy.")
     if architect_variant is not None and thinking_mode != "enabled":
         raise ValueError("Invalid repository Architect experiment.")
     if type(policy) is not CandidatePolicy:
@@ -250,7 +203,7 @@ def build_repository_runtimes(settings, workspace_root: Path, *, model_factory,
                     retry = "\nRegenerate a valid plan." if "\nRegenerate " in values["output_format"] else ""
                     values = {**values, "output_format": _PLAN_FORMAT + retry}
                 projected = _view(inject_repository_scope(values, policy, access), thinking_mode,
-                                  compact_evidence=architect_variant is ArchitectVariant.EVIDENCE)
+                                  compact_evidence=compact_exchanges or architect_variant is ArchitectVariant.EVIDENCE)
             except (ContextBudgetError, TypeError, ValueError, UnicodeError) as error:
                 reason = _INPUT_REFUSALS.get(str(error), "INVALID_MODEL_VIEW")
                 return replace(capture_model_exception(BudgetErrorCode.MODEL_REQUEST_REJECTED),
@@ -269,7 +222,8 @@ def build_repository_runtimes(settings, workspace_root: Path, *, model_factory,
             return response
         return ModelStage(name, architect_variant).wrap(invoke)
 
-    architect = replace(architect, **{name: guarded(getattr(architect, name), name) for name in ARCHITECT_STAGES})
+    architect = replace(architect, compact_exchanges=compact_exchanges,
+                        **{name: guarded(getattr(architect, name), name) for name in ARCHITECT_STAGES})
     developer = replace(
         developer, research_atomic_task=guarded(developer.research_atomic_task, "research"),
         propose_existing_file_edit=guarded(developer.propose_existing_file_edit, "edit"),

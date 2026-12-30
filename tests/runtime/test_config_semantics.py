@@ -26,7 +26,7 @@ class SemanticConfigDigestTests(RunConfigTestCase):
             base = RunConfig(workspace, root / "runtime", model, 2048, (), timeout_seconds=1100, max_steps=100)
             configs = [arm_config(base, arm) for arm in ARMS]
             digests = list(map(semantic_config_digest, configs))
-            self.assertEqual(digests[:7], [
+            self.assertEqual(digests[:11], [
                 "948b5b801dfecc29209c2e2be63e833676dd701b2cf306f92f51e41548dcb4b5",
                 "28a9c9d015ef13b484059e59ca691bbfee4901f9a2fcc1e1484df41317148d6b",
                 "906d346a6b024490e859b2764b5b74cb0511c285fb190d10c5da8c986a73155f",
@@ -34,15 +34,25 @@ class SemanticConfigDigestTests(RunConfigTestCase):
                 "083ea5cb7eab383b3b5daa28bf57ff14f02c1106e6da9ee0890144da06a6e237",
                 "32d18b03d6d3057fc7398afe4dfbbf572db4e6f6339250664d1d949c449fe741",
                 "b0c22b8bdd09552db6b12d6e22c7845a811faf5ea5196ba900ffb1e61c6378bf",
+                "414cefb2f520445d2716af813ee7d912af6c733523a921d6d075e8573cc55ae4",
+                "4d94394de4d658866fadbc5cabc345d19127d61619924cfc728013afd6b447f0",
+                "47f5399fce8b00f4a8e212a3a7a622f55aa46d0088e54253388b71f94496e875",
+                "90b421177cb1732c7d6112c23eb93f92c14d8cc91a4b5dbb026d5dee6a6fedbf",
             ])
+            self.assertEqual(configs[11], replace(configs[0], research_round_limit=2, compact_exchanges=True))
+            self.assertNotEqual(digests[11], semantic_config_digest(replace(configs[0], research_round_limit=2)))
             self.assertEqual(len(set(digests)), len(ARMS))
-            for config in configs[7:]:
+            for override in (dict(research_round_limit=1), dict(thinking_mode="enabled"),
+                             dict(model_max_output_tokens=4096), dict(compact_exchanges=1)):
+                with self.assertRaises(ValueError):
+                    replace(configs[11], **override)
+            for config in configs[7:11]:
                 self.assertEqual(replace(config, architect_variant=None), configs[6])
             self.assertEqual(start_reserve("C10"), 147456)
             for override in (dict(model_max_output_tokens=6144), dict(thinking_mode="disabled"),
                              dict(format_retry_limit=1), dict(local_retry_limit=1), dict(architect_variant="C10")):
                 with self.assertRaises(ValueError):
-                    replace(configs[-1], **override)
+                    replace(configs[10], **override)
 
     def test_opt_in_graph_policies_are_bound_to_resume_identity(self):
         from agent.verification import RepairPolicy

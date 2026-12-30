@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import tempfile
@@ -97,12 +98,12 @@ def file_check(root: Path, *, timeout_seconds: float = 10) -> VerificationSpec:
     )
 
 
-def developer(root: Path, propose):
+def developer(root: Path, propose, *, research=None):
     executor = DeveloperEditExecutor(WorkspaceEditor(root))
     runtime = DeveloperRuntime(
         edit_executor=lambda: executor,
         load_codebase_structure=lambda: "app.py",
-        research_atomic_task=lambda _: AIMessage(content="ready"),
+        research_atomic_task=research or (lambda _: AIMessage(content="ready")),
         propose_existing_file_edit=propose,
         propose_new_file=lambda _: "value = 1\n",
     )
@@ -227,14 +228,24 @@ class VerificationWorkflowTests(unittest.TestCase):
                 return search_replace("value = 2", "value = 3")
             return search_replace("value = 1", "value = 2")
 
+        research_inputs = []
+        def research(values):
+            research_inputs.append(values)
+            return AIMessage(content="ready")
+
         result = fixture_graph(fixture_root=root, fixture_versions=_REVIEWED_EDIT_VERSIONS,
             architect=lambda _: {"implementation_plan": plan()},
-            developer=developer(root, propose),
+            developer=developer(root, propose, research=research),
             verification_specs=(VerificationSpec("check", ("unused",)),),
             repair_policy=RepairPolicy.BOUNDED_F2P_FEEDBACK,
             verification_runner=_SequenceRunner(VerificationCheckStatus.FAIL,
                 VerificationCheckStatus.FAIL, VerificationCheckStatus.PASS),
         ).compile().invoke({})
+        self.assertNotIn("verification_feedback", research_inputs[0])
+        feedback = json.loads(research_inputs[-1]["verification_feedback"])
+        self.assertEqual(feedback["status"], "pre_existing_failure")
+        self.assertEqual(feedback["post"]["failed"], 1)
+        self.assertNotIn("post_results", feedback)
         self.assertEqual(result["repair_attempts"], 1)
         self.assertEqual(result["verification_status"], VerificationStatus.IMPROVED)
         self.assertTrue(result["acceptance"].accepted)

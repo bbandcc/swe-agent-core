@@ -39,7 +39,7 @@ VARIANTS = MappingProxyType({
     "C9": ArchitectVariant.EVIDENCE,
     "C10": ArchitectVariant.EXTRACTION,
 })
-ARMS = ("C0", "C1", "C2", "C3", "C4", "C5", "C6", *VARIANTS)
+ARMS = ("C0", "C1", "C2", "C3", "C4", "C5", "C6", *VARIANTS, "C11")
 # Frozen R8 panel, SWE-bench dataset revision 6ec7bb89b9342f664a54a6e0a6ea6501d3437cc2.
 PANEL = (
     (SPHINX8435, "5d8d6275a54f2c5fb72b82383b5712c22d337634"),
@@ -85,9 +85,10 @@ def arm_config(base: RunConfig, arm: str) -> RunConfig:
     return replace(
         base, thinking_mode="enabled" if thinking else "disabled",
         architect_variant=VARIANTS.get(arm),
-        model_max_output_tokens=4096 if thinking else base.model_max_output_tokens,
+        model_max_output_tokens=4096 if thinking else 2048 if arm == "C11" else base.model_max_output_tokens,
         last_n_observations=4 if arm == "C1" else None,
-        research_round_limit=3 if arm == "C2" else None,
+        research_round_limit={"C2": 3, "C11": 2}.get(arm),
+        compact_exchanges=arm == "C11",
         format_retry_limit=1 if arm == "C5" else 0,
         local_retry_limit=2 if arm == "C3" else 0,
         repair_policy=(RepairPolicy.BOUNDED_F2P_FEEDBACK if arm == "C4"

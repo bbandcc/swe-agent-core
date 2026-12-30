@@ -51,6 +51,7 @@ def _dependencies(config, policy, client, edits, breakdown, remaining_requests):
         config.model, config.workspace_root, model_factory=factory, policy=policy, json_plan=True,
         max_output_tokens=config.model_max_output_tokens, thinking_mode=config.thinking_mode,
         architect_variant=config.architect_variant,
+        compact_exchanges=config.compact_exchanges,
     )
     source = dependencies.developer
     developer = replace(

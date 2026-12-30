@@ -11,6 +11,7 @@ from langgraph.graph import StateGraph
 from langgraph.prebuilt import ToolNode
 
 from agent.developer.editing import classify_search_replace_failure, extract_search_replace_old_text
+from agent.developer.feedback import feedback_view
 from agent.developer.runtime import DeveloperRuntime, default_developer_runtime
 from agent.developer.state import (
     DeveloperErrorCode,
@@ -295,6 +296,8 @@ def create_developer_workflow(
                 render_observations(state.atomic_implementation_research)
             ),
         }
+        if state.repair_attempts and state.verification_feedback:
+            values["verification_feedback"] = feedback_view(state.verification_feedback)
         values, deadline_update = prepare_model_values(state, values)
         if deadline_update:
             return deadline_update

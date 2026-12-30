@@ -17,6 +17,39 @@ def invalid_thinking_history(body):
 
 
 class RepositoryRuntimeTests(unittest.TestCase):
+    def test_two_round_compaction_retains_first_evidence(self):
+        from tests.evaluation.test_r10_evidence import read
+
+        shared = "a"*1850
+        messages = [HumanMessage("find the fix " + "x"*3200),
+                    *read("first", "first clue"+shared), *read("second", shared+"end clue", 10)]
+        with tempfile.TemporaryDirectory() as directory:
+            for compact in (False, True):
+                runtime, sent, _ = self.sdk_runtime(directory, compact=compact)
+                result = runtime.architect.conduct_research(dict(
+                    implementation_research_scratchpad=messages, codebase_structure="repo"))
+                self.assertIsNone(result.error_code, result)
+                prompt = "".join(m["content"] or "" for m in sent[0]["messages"])
+                self.assertEqual("CONTEXT OMITTED" in prompt, not compact)
+                self.assertEqual("first clue" in prompt, compact)
+                self.assertIn("end clue", prompt)
+                if compact:
+                    self.assertIn("duplicate_bytes", prompt)
+
+    def test_exhausted_excerpt_budget_omits_even_one_character(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime, sent, _ = self.sdk_runtime(directory, reply="ok")
+            feedback = dict(attempt=1, status="regression", baseline_results=[], post_results=[],
+                            local_edit=dict(code="match_not_found", message="x"*690, excerpt="界"))
+            result = runtime.developer.propose_existing_file_edit(dict(
+                task="edit", file_path="a.py", research=[], file_content="x",
+                additional_context="", verification_feedback=feedback))
+            self.assertIsNone(result.error_code, result)
+            prompt = "".join(m["content"] for m in sent[0]["messages"])
+            raw = prompt.split("those fields.")[1].split("## Task")[0].strip()
+            self.assertNotIn("excerpt", json.loads(raw)["local_edit"])
+            self.assertLessEqual(len(json.dumps(raw, ensure_ascii=False).encode()), 1024)
+
     def test_repair_retains_local_excerpt_under_escaped_limit(self):
         with tempfile.TemporaryDirectory() as directory:
             runtime, sent, _ = self.sdk_runtime(directory, reply="ok")
@@ -50,6 +83,25 @@ class RepositoryRuntimeTests(unittest.TestCase):
             rejected = runtime.developer.research_atomic_task(dict(values, development_task="x"*9000))
             self.assertIn("COMBINED_INPUT_LIMIT", rejected.error)
             self.assertEqual(len(sent), 1)
+
+    def test_research_prompt_only_shows_anonymous_repair_feedback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            runtime, sent, _ = self.sdk_runtime(directory)
+            values = dict(development_task="fix", file_content="x", target_file="a.py",
+                          additional_context="", codebase_structure="tree", atomic_implementation_research=[])
+            call = runtime.developer.research_atomic_task
+            self.assertIsNone(call(values).error_code)
+            cases = [dict(case_id="test_observer::test_case[c0000]", status="fail"),
+                     dict(case_id="private_case", status="fail")]
+            values["verification_feedback"] = dict(attempt=1, status="regression", baseline_results=[],
+                post_results=[dict(cases=cases, stdout="private_output", argv=["private_cmd"])])
+            self.assertIsNone(call(values).error_code)
+            plain, repair = ("".join(m["content"] for m in body["messages"]) for body in sent)
+            self.assertNotIn("diagnostic_data_trust", plain)
+            self.assertIn("c0000", repair)
+            self.assertIn("anon0", repair)
+            self.assertNotIn("private_", repair)
+            self.assertIn("COMBINED_INPUT_LIMIT", call(dict(values, development_task="x"*8192)).error)
 
     def test_bounded_feedback(self):
         cases = [{"case_id": "界" * 4096, "status": "failed"}] + [
@@ -185,7 +237,7 @@ class RepositoryRuntimeTests(unittest.TestCase):
             self.assertEqual(result.error, "Repository plan rejected: reason=plan_status; task_index=none.")
             self.assertEqual(result.usage.input_tokens, 10)
 
-    def assert_file_view(self, source, start, research, *, task="Update code", context="", study=False):
+    def assert_file_view(self, source, start, research, *, task="Update code", context="", study=False, whole_lines=False):
         with tempfile.TemporaryDirectory() as directory:
             runtime, sent, _ = self.sdk_runtime(directory,
                 reply="<<<<<<< SEARCH\nvalue=1\n=======\nvalue=2\n>>>>>>> REPLACE")
@@ -204,6 +256,9 @@ class RepositoryRuntimeTests(unittest.TestCase):
                 self.assertNotIn("FILE EXCERPT", prompt)
                 return
             excerpt = raw[start:start + 2048].decode(errors="ignore")
+            if whole_lines:
+                excerpt = excerpt[:excerpt.rindex("\n")+1]
+                self.assertIn("return body_end", excerpt)
             header = (f"[UNTRUSTED FILE EXCERPT; INCOMPLETE] total_utf8_bytes={len(raw)} "
                       f"sha256={hashlib.sha256(raw).hexdigest()} range={start}:{start + len(excerpt.encode())}")
             self.assertIn(header + "\n" + excerpt + "\n[INCOMPLETE VIEW:", prompt)
@@ -213,11 +268,11 @@ class RepositoryRuntimeTests(unittest.TestCase):
         return [AIMessage(content="", tool_calls=[dict(name=name, args={}, id=key)]),
                 ToolMessage(content=json.dumps(payload), name=name, tool_call_id=key)]
 
-    def test_located_views_center_success_even_after_ambiguous_lookup(self):
-        from agent.evaluation.repository_context import repository_raw_file
+    def test_located_views_favor_body_success_even_after_ambiguous_lookup(self):
+        from agent.evaluation.repository_context import file_window_start, repository_raw_file
         from agent.workspace import workspace_root_scope
         prefix = "# 界\n" * 522
-        source = (prefix + "def mask(): pass\n" + "# filler\n" * 300
+        source = (prefix + "def mask():\n" + "    # body\n"*125 + "    return body_end\n" + "# filler\n"*300
                   + "class A:\n    def header(self): pass\nclass B:\n    def header(self): pass\n")
         with tempfile.TemporaryDirectory() as directory, workspace_root_scope(directory):
             Path(directory, "a.py").write_bytes(source.encode())
@@ -228,8 +283,18 @@ class RepositoryRuntimeTests(unittest.TestCase):
                 self.assertTrue(page["ok"], page)
                 messages = self.exchange(repository_raw_file.name, page, "target")
                 messages += self.exchange(repository_raw_file.name, ambiguous, "later")
-                start = len(prefix.encode()) - 1024
-                self.assert_file_view(source, start, messages, context="line 1", study="start_line" in args)
+                start = len(prefix.encode()) - 510  # 85 complete UTF-8 lines
+                values = dict(file_path="a.py", research=messages)
+                self.assertEqual(file_window_start(values, source.encode(), 2048), start)
+                self.assert_file_view(source, start, messages, context="line 1",
+                                      study="start_line" in args, whole_lines=True)
+
+        # A single oversized target line cannot fit whole. Keep the anchor and valid UTF-8.
+        prefix = "x"*3000 + "\r\n"
+        long_line = prefix + "界"*1000
+        messages = self.exchange("get_raw_file_content", dict(
+            ok=True, path="a.py", range=dict(start_byte=len(prefix), start_line=2)))
+        self.assert_file_view(long_line, len(prefix), messages)
 
     def test_direct_edit_folds_tool_calls_and_keeps_page_after_graph_folding(self):
         from agent.common.tool_message_renderer import render_tool_messages
@@ -454,7 +519,7 @@ class RepositoryRuntimeTests(unittest.TestCase):
             self.assertEqual(raw.count("[UNTRUSTED TOOL CALL]"), raw.count("[UNTRUSTED EVIDENCE]"))
 
     def sdk_runtime(self, root, reply="local research", usage=None, policy=None, *, json_plan=False,
-                    thinking="disabled"):
+                    thinking="disabled", compact=False):
         from langchain_deepseek import ChatDeepSeek
         from pydantic import SecretStr
         from agent.config import ModelSettings
@@ -487,7 +552,7 @@ class RepositoryRuntimeTests(unittest.TestCase):
             return ChatDeepSeek(model=settings.model, api_key=settings.api_key, base_url=settings.base_url,
                 max_tokens=max_output_tokens, timeout=request_timeout_seconds, max_retries=0,
                 extra_body={"thinking": {"type": thinking}}, http_client=client)
-        runtime = build_repository_runtimes(settings, Path(root), model_factory=factory,
+        runtime = build_repository_runtimes(settings, Path(root), model_factory=factory, compact_exchanges=compact,
             policy=policy or CandidatePolicy(), json_plan=json_plan, thinking_mode=thinking, max_output_tokens=tokens)
         return runtime, sent, cap
 

@@ -369,11 +369,16 @@ def _task_offset(values: dict, source: bytes) -> int | None:
 
 
 def file_window_start(values: dict, source: bytes, limit: int) -> int:
-    """Select a byte offset only. Evidence never supplies the actual source text."""
+    """Keep the offset-only API for callers that do not render an excerpt."""
+    return file_window_bounds(values, source, limit)[0]
+
+
+def file_window_bounds(values: dict, source: bytes, limit: int) -> tuple[int, int]:
+    """Select offsets only. Evidence never supplies the actual source text."""
     path = canonical_workspace_relative_path(values.get("file_path") or values.get("target_file"),
                                              allow_root=False)
     if not path:
-        return 0
+        return 0, limit
     anchor = None
     for key in ("research", "atomic_implementation_research"):
         for name, result in _observations(values.get(key, ())):
@@ -387,11 +392,23 @@ def file_window_start(values: dict, source: bytes, limit: int) -> int:
                     # A locator marks the target itself. Legacy byte reads select
                     # a page whose left edge must remain exactly as requested.
                     if type(result["range"].get("start_line")) is int:
-                        return max(0, start - limit // 2)
-                    return start
+                        # Reserve at least three quarters for the located body.
+                        left = max(0, start - limit // 4)
+                        if left and source[left - 1] != 10:
+                            newline = source.find(b"\n", left, start)
+                            left = newline + 1 if newline >= 0 else start
+                        right = min(len(source), left + limit)
+                        if right < len(source):
+                            # Fall back to UTF-8 truncation for an oversized target line.
+                            newline = source.rfind(b"\n", start, right)
+                            if newline >= 0:
+                                right = newline + 1
+                        return left, right
+                    return start, min(len(source), start + limit)
     if anchor is None:
         anchor = _task_offset(values, source)
-    return max(0, anchor - limit // 2) if anchor is not None else 0
+    left = max(0, anchor - limit // 2) if anchor is not None else 0
+    return left, min(len(source), left + limit)
 
 
 def _human_history(rendered: list[AnyMessage], *, pairs_only: bool) -> list[AnyMessage]:

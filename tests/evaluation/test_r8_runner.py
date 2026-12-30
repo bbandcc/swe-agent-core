@@ -74,7 +74,7 @@ class R8Fixture(unittest.TestCase):
         if hasattr(self, "finish"):
             message["reasoning_content"] = "private-test-reasoning"
         if isinstance(reply, tuple):
-            message["tool_calls"] = [{"id": "answer", "type": "function", "function": {
+            message["tool_calls"] = [{"id": f"answer-{len(self.calls)}", "type": "function", "function": {
                 "name": reply[0], "arguments": json.dumps(reply[1])}}]
         else:
             message["content"] = reply

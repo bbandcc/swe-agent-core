@@ -5,6 +5,7 @@ _type: "chat"
   - file_content
   - codebase_structure
   - additional_context
+  - verification_feedback
   - atomic_implementation_research
 
 # System
@@ -38,7 +39,7 @@ _type: "chat"
 {target_file}
 
 ## Additional context for the task
-{additional_context}
+{additional_context}{verification_feedback}
 
 ## Development task
 {development_task}

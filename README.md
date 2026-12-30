@@ -17,8 +17,10 @@ An engineering evolution of [`langtalks/swe-agent`](https://github.com/langtalks
 - **R9** — One format retry (C5) resolved **0/4**. Bounded test feedback (C4) resolved **0/3** started, with the fourth task blocked by the reservation gate.
 - **R10** — In the first C6 run, reasoning consumed the entire 4,096-token output allowance. One trial started, none finished and formal cleanup remained UNKNOWN. After classifying truncation as `model_output_truncated` and restoring failure cleanup, a separate C6 run finished all four trials with `CLEANED/owner_sealed` and **0/4** resolved.
 - **C8** — Compact plan extraction resolved **0/4**. Two extractions hit the limit and two structured responses were rejected. [The offline fix](https://github.com/bbandcc/swe-agent-core/commit/c6f2c9c6461cb08f4207b72958f603126d545938) aligns the first step with the ResearchStep tool, classifies malformed returns and reserves PlanStatus `no_changes` for already implemented work. No live retest followed.
+- **R11** — [Ubuntu and Windows CI 52574620842](https://github.com/bbandcc/swe-agent-core/actions/runs/52574620842) passed for public snapshot `c989ad6` (source `b399bcbd`) covering control validation and edit parsing retries.
+- **R12** — Repair research receives anonymous verification summaries. Line and symbol reads favor the function body. Opt-in C11 combines two Architect rounds with overlapping evidence compression. The offline fixture retained the first clue. R12 awaits its own dual-platform CI and has no live benchmark result.
 
-The 1,391+ case offline selection runs under unittest and pytest. [Ubuntu and Windows CI 52457613142](https://github.com/bbandcc/swe-agent-core/actions/runs/52457613142) verified public snapshot `c6f2c9c` (source `9046828`) only. This follow-up awaits its own CI. C0 remains the default. R7 features and C5–C10 stay opt-in.
+The supported selection contains **183 targets** and loads **1,438 unittest cases** locally. C0 remains the default and the only main16 arm.
 
 ## System Architecture
 
@@ -123,7 +125,7 @@ Verified output summary (exit code `0`, implemented in [scripts/demo_s1_editor.p
 ### 3. Run the Locked Offline CI Contract Gates
 
 ```bash
-# Supported core and refusal suite (unittest — 182 explicit targets)
+# Supported core and refusal suite (unittest — 183 explicit targets)
 uv run --locked python -m tests.test_s5d2_ci_contract --suite unittest
 
 # Supported suite under pytest (locked in the dev dependency group)
@@ -133,7 +135,7 @@ uv run --locked python -m tests.test_s5d2_ci_contract --suite pytest
 uv run --locked python -m compileall -q agent tests
 ```
 
-Both suites select **182 targets** defined in [tests/test_s5d2_ci_contract.py](tests/test_s5d2_ci_contract.py) (Wave 9/R9 local gate: `1,326/1,326` across both suites for `22882b8`), including the `XARRAY4094` mount checks, R8 ablation/runner checks, and the wheel smoke test. Run `uv run --locked python -m unittest tests.test_s5d1_installation` separately to check source inclusion, installed module origins, and 13 prompt resources (offline runs require a populated uv cache via `S5D1_UV_CACHE_DIR` or `UV_CACHE_DIR`). GitHub Actions executes the three gates above on Python 3.12 across `ubuntu-latest` and `windows-latest`; platform or capability skips remain visible and are never counted as PASS.
+Both suites select **183 targets** defined in [tests/test_s5d2_ci_contract.py](tests/test_s5d2_ci_contract.py) (Wave 9/R9 local gate: `1,326/1,326` across both suites for `22882b8`), including the `XARRAY4094` mount checks, R8 ablation/runner checks, and the wheel smoke test. Run `uv run --locked python -m unittest tests.test_s5d1_installation` separately to check source inclusion, installed module origins, and 13 prompt resources (offline runs require a populated uv cache via `S5D1_UV_CACHE_DIR` or `UV_CACHE_DIR`). GitHub Actions executes the three gates above on Python 3.12 across `ubuntu-latest` and `windows-latest`; platform or capability skips remain visible and are never counted as PASS.
 
 The four R9 slices cover bounded verification feedback, reserving the final request for editing, detailed edit and per-stage request metrics, and one opt-in format retry (`C5`). Public snapshot [`e935cdc`](https://github.com/bbandcc/swe-agent-core/commit/e935cdc1074d722779b1cc2900b4e9d98b8ef1d1) passed the Ubuntu and Windows jobs of [CI `51894466279`](https://github.com/bbandcc/swe-agent-core/actions/runs/51894466279). The suite count comes from the R9 local gate record. The hosted receipt records job outcomes.
 
@@ -181,7 +183,7 @@ Every cohort, commit, prompt revision, and budget cap is reported in its own den
 | **Primary Same-Commit 16-Task Evaluation — `34fa73d` `main16` (`B1`–`B4`, `C0`)** | `34fa73d` / public [`1523ccb`](https://github.com/bbandcc/swe-agent-core/commit/1523ccb30c70f68adcfbff5d46633555b276be16) (418 files) / dual-platform CI [`51778143262`](https://github.com/bbandcc/swe-agent-core/actions/runs/51778143262) (Ubuntu `160071055356` & Windows `160071055096`; Wave 7D local gate `1,316/1,316`); R8 `C0` (`semantic_config_digest=948b5b80...b4b5`, distinct from the generic fixture default `a46a98fd...c2ba`) across all 16 unused slots | **`1/16` (`6.25%`) resolved** (`astropy__astropy-6938` in `B2`: 7 reqs, `12,725 / 1,036` tokens, CNY 0.033738, S1 `["first"]` on `astropy/io/fits/fitsrec.py`, `2/2` F2P `FAILED→PASSED` + `11/11` P2P `PASSED`, `accepted=true`, `audited=true`); `4/4` batches `COMPLETED`, `16/16` finished, S1 `first: 11 / rejected: 13` (`45.83%` first-hit), 13 generic (`GenericNoTls`, incl. `XARRAY4094` `pandas_root`) + 3 specialized runners (`FLASK5063`, `SYMPY14308`, `XARRAY4493`) ran with 0 infra crashes, 0 false acceptances | 207 requests (`499,233 / 36,306` tokens, `usage_coverage=1.0`, `held_microcny=0`); conservative **CNY 1.288914** within CNY 2.40 cross-batch cap (CNY 1.111086 left); **`13/16` `checked_sha256 == final_sha256` byte-audit comparisons (`B3.2`/`B3.4`/`B4.3` empty `checked_sha256`), `16/16 CLEANED/owner_sealed` cleanup closure**, & 32-line `main16-slots.jsonl` closed; legacy ledger `5d409781...080` untouched | [docs/STATUS.md](docs/STATUS.md) · [docs/NATIVE_RESEARCH.md](docs/NATIVE_RESEARCH.md) |
 | **R9 Fixed 4-Task Panel — `22882b8` (`C5` and `C4`)** | Two arms on the same panel and commit, each varying one setting from default `C0`. `C5` enables one format retry. `C4` enables `bounded_f2p_feedback`. | **`C5`: 0/4** resolved, all 4 planned trials finished. **`C4`: 0/3** resolved among started trials, 3 of 4 planned finished. `astropy-14995` was held at the budget gate (`CNY 0.084916 < 0.114688`). | `C5`: 47 requests, CNY 0.301976. `C4`: 48 requests, CNY 0.315084. Total peak conservative estimate CNY 0.617060 of CNY 0.80. All 7 started trials `CLEANED/owner_sealed`. | [docs/STATUS.md](docs/STATUS.md) |
 
-`C0` remains the default. `C4`, C5–C10, and R7a–R7d remain off by default. The `C5` run recorded one `sklearn-13142` repair attempt with no `COMBINED_INPUT_LIMIT` refusal under the `1024 B` feedback projection cap. The `C4` run triggered no repairs.
+`C0` remains the default. `C4`, C5–C11, and R7a–R7d remain off by default. The `C5` run recorded one `sklearn-13142` repair attempt with no `COMBINED_INPUT_LIMIT` refusal under the `1024 B` feedback projection cap. The `C4` run triggered no repairs.
 
 ### 2. Earlier Calibration & Custom Pilot Controls (Non-SWE-bench Denominators)
 
@@ -258,7 +260,7 @@ helpers/                # Prompt template loader (helpers/prompts.py)
 scripts/                # Deterministic S1 demo, model smoke, pilot & R8 ablation/main16 CLI
 evals/                  # Pinned evaluation task specs (s5a, swebench)
 docs/                   # Architecture, status, native research boundaries, SWE-bench contracts, evaluation JSON
-tests/                  # Supported 182-target suite selected by tests/test_s5d2_ci_contract.py
+tests/                  # Supported 183-target suite selected by tests/test_s5d2_ci_contract.py
 ```
 
 ---

@@ -81,6 +81,9 @@ def run(argv=None) -> dict:
                         repair_policy=config.repair_policy.value),
             effective_rounds=config.research_round_limit or NATIVE_ARCHITECT_RESEARCH_ROUNDS,
         )
+        if config.compact_exchanges:
+            metadata["policy"].update(compact_exchanges=True, thinking_mode=config.thinking_mode,
+                                      max_output_tokens=config.model_max_output_tokens)
         if config.architect_variant:
             metadata["policy"].update(config.architect_variant.metadata())
         if config.thinking_mode != "disabled":

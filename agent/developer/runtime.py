@@ -54,7 +54,7 @@ class DeveloperRuntime:
 def _research_runnable():
     prompt = markdown_to_prompt_template(
         "agent/developer/prompts/get_clear_implementation_plan.md"
-    )
+    ).partial(verification_feedback="")
     return prompt | build_chat_model().bind_tools(
         search_tools + codemap_tools
     )
@@ -117,7 +117,7 @@ def durable_developer_runtime(
     """
     research_prompt = markdown_to_prompt_template(
         "agent/developer/prompts/get_clear_implementation_plan.md"
-    )
+    ).partial(verification_feedback="")
     edit_prompt = markdown_to_prompt_template(
         "agent/developer/prompts/create_diff_prompt.md"
     )

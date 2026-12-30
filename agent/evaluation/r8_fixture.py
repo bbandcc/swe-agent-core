@@ -117,6 +117,7 @@ def _trial(config, root, scenario):
             lambda _: ResearchStep(reasoning="locate", hypothesis="app.py"),
             lambda _: ResearchEvaluation(reasoning="relevant", is_valid=True),
             research, lambda _: plan, lambda: "app.py", architect_variant=config.architect_variant,
+            compact_exchanges=config.compact_exchanges,
         ),
         DeveloperRuntime(
             lambda: editor, lambda: "app.py",

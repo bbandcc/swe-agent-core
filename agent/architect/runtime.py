@@ -84,6 +84,7 @@ class ArchitectRuntime:
     research_round_limit: int | None = None
     last_n_observations: int | None = None
     architect_variant: ArchitectVariant | None = None
+    compact_exchanges: bool = False
 
 
 @lru_cache(maxsize=1)
