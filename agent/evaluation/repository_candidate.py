@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import time
 import uuid
 
 from agent.workspace import (
@@ -82,6 +83,67 @@ class CandidateSnapshotResult:
 
 class _Rejected(ValueError):
     pass
+
+
+class _RenameOSError(OSError):
+    def __init__(self, original: OSError):
+        super().__init__(original.errno, original.strerror)
+        self.original = original
+
+
+_RENAME_TRANSIENT_WINERRORS = frozenset({5, 32, 33})
+_WINDOWS_RENAME_MAX_ATTEMPTS = 5
+_WINDOWS_RENAME_BACKOFFS = (0.02, 0.05, 0.1, 0.2)
+
+
+def _is_windows() -> bool:
+    return os.name == "nt"
+
+
+def _is_transient_windows_rename_error(error: OSError) -> bool:
+    if not _is_windows():
+        return False
+    if isinstance(error, (FileExistsError, FileNotFoundError, NotADirectoryError, IsADirectoryError)):
+        return False
+    winerror = getattr(error, "winerror", None)
+    if type(winerror) is int:
+        return winerror in _RENAME_TRANSIENT_WINERRORS
+    return isinstance(error, PermissionError)
+
+
+def _os_error_code(error: OSError, *, prefix: str = "io_error") -> str:
+    winerror = getattr(error, "winerror", None)
+    if type(winerror) is int and winerror > 0:
+        return f"{prefix}:winerror={winerror}"
+    err_no = getattr(error, "errno", None)
+    if type(err_no) is int and err_no > 0:
+        return f"{prefix}:errno={err_no}"
+    if isinstance(error, PermissionError):
+        return f"{prefix}:permission_denied"
+    if isinstance(error, FileExistsError):
+        return f"{prefix}:file_exists"
+    if isinstance(error, FileNotFoundError):
+        return f"{prefix}:file_not_found"
+    return prefix
+
+
+def _rename_staging(staging: Path, destination: Path, *,
+                    max_attempts: int, backoffs: tuple[float, ...], sleeper) -> None:
+    attempts = max_attempts if _is_windows() else 1
+    for attempt in range(attempts):
+        if destination.exists() or destination.is_symlink():
+            raise _Rejected("destination_exists")
+        try:
+            staging.rename(destination)
+            return
+        except OSError as error:
+            if attempt + 1 < attempts and _is_transient_windows_rename_error(error):
+                delay = backoffs[min(attempt, len(backoffs) - 1)] if backoffs else 0.0
+                sleeper(delay)
+                _root(destination.parent)
+                _root(destination, existing=False)
+                continue
+            raise _RenameOSError(error) from error
 
 
 def _hash(data: bytes) -> str:
@@ -183,7 +245,10 @@ def _capture(root: Path, policy: CandidatePolicy):
 
 
 def freeze_candidate(baseline: Path, generation: Path, policy: CandidatePolicy,
-                     destination: Path) -> CandidateSnapshotResult:
+                     destination: Path, *,
+                     rename_max_attempts: int = _WINDOWS_RENAME_MAX_ATTEMPTS,
+                     rename_backoffs: tuple[float, ...] = _WINDOWS_RENAME_BACKOFFS,
+                     rename_sleeper=time.sleep) -> CandidateSnapshotResult:
     """Publish a complete captured source tree, with EDIT/CREATE deltas.
 
     DELETE, protected entries and changes outside the independently registered
@@ -196,6 +261,13 @@ def freeze_candidate(baseline: Path, generation: Path, policy: CandidatePolicy,
     try:
         if type(policy) is not CandidatePolicy:
             raise _Rejected("invalid_policy")
+        if type(rename_max_attempts) is not int or not 1 <= rename_max_attempts <= 10:
+            raise ValueError("invalid rename_max_attempts")
+        if (type(rename_backoffs) is not tuple
+                or any(type(v) not in (int, float) or v < 0 or v > 5 for v in rename_backoffs)):
+            raise ValueError("invalid rename_backoffs")
+        if not callable(rename_sleeper):
+            raise ValueError("invalid rename_sleeper")
         base, candidate = _root(baseline), _root(generation)
         destination = _root(destination, existing=False)
         _root(destination.parent)
@@ -251,17 +323,24 @@ def freeze_candidate(baseline: Path, generation: Path, policy: CandidatePolicy,
                                    separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         tree_hash = _hash(manifest_bytes)
         patch = "".join(patches).encode("utf-8")
-        staging.rename(destination)
+        _rename_staging(
+            staging, destination,
+            max_attempts=rename_max_attempts,
+            backoffs=rename_backoffs,
+            sleeper=rename_sleeper,
+        )
         staging = None
         return CandidateSnapshotResult(True, RepositoryCandidateSnapshot(destination, tree_hash, entries, tuple(changes), patch, _hash(patch), manifest_bytes))
     except _Rejected as error:
         return CandidateSnapshotResult(False, error_code=str(error))
+    except _RenameOSError as error:
+        return CandidateSnapshotResult(False, error_code=_os_error_code(error.original, prefix="rename_io_error"))
     except UnicodeError:
         return CandidateSnapshotResult(False, error_code="changed_encoding")
     except (TypeError, ValueError):
         return CandidateSnapshotResult(False, error_code="invalid_input")
-    except OSError:
-        return CandidateSnapshotResult(False, error_code="io_error")
+    except OSError as error:
+        return CandidateSnapshotResult(False, error_code=_os_error_code(error, prefix="io_error"))
     finally:
         if staging is not None and staging.is_dir() and not staging.is_symlink() and staging.resolve().parent == destination.parent:
             try:

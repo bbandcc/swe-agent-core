@@ -340,5 +340,53 @@ class NativeReceiptTests(unittest.TestCase):
         bound = self.bind(native=native, result=result, mapping=mapping, baseline_error_policy=policy)
         self.assertTrue(bound.resolved, bound)
 
+    def test_uncreated_terminal_verification_error_binds_only_with_proven_flag(self):
+        from agent.verification.evaluation import AcceptanceReason, AcceptanceResult
+
+        before, post = self.result.state['verification_attempts']
+        err_summary = replace(
+            post.result, status=VerificationCheckStatus.EXECUTION_ERROR,
+            report=None, exit_code=None,
+            message='Native test verification incomplete (freeze_candidate:rename_io_error:winerror=5)',
+        )
+        state = dict(
+            self.result.state,
+            verification_attempts=(before, replace(post, result=err_summary)),
+            outcome=WorkflowOutcome.FAILED,
+            verification_status=VerificationStatus.VERIFICATION_ERROR,
+            acceptance=AcceptanceResult(False, AcceptanceReason.EVIDENCE_INSUFFICIENT),
+        )
+        path = self.runtime / self.result.record_ref
+        record = RunRecord.from_dict(json.loads(path.read_text(encoding='utf-8')))
+        self.assertTrue(write_run_record(self.runtime, replace(
+            record, verification_status='verification_error', workflow_outcome='failed',
+        )).success)
+        result = replace(self.result, state=state)
+        # Without explicit proof from sealed owner lease, missing post receipt must fail.
+        denied = bind_native_receipts(
+            result, spec=self.spec, runtime_root=self.runtime,
+            configured_runtime_root=self.runtime, generation_root=self.generation,
+            receipts=[self.receipts[0]], native_attempts=(self.native[0],),
+            source_reader=lambda: self.source, receipt_prefix='native_receipt=',
+            case_mapping=self.mapping, expected_image=self.identities[0].image,
+            expected_environment_sha256=self.identities[0].environment_sha256,
+        )
+        self.assertFalse(denied.resolved)
+        self.assertEqual(denied.issues, ('original_audit_binding_invalid',))
+        # With sealed lease proof, baseline binds and terminal uncreated error is reported cleanly.
+        allowed = bind_native_receipts(
+            result, spec=self.spec, runtime_root=self.runtime,
+            configured_runtime_root=self.runtime, generation_root=self.generation,
+            receipts=[self.receipts[0]], native_attempts=(self.native[0],),
+            source_reader=lambda: self.source, receipt_prefix='native_receipt=',
+            case_mapping=self.mapping, expected_image=self.identities[0].image,
+            expected_environment_sha256=self.identities[0].environment_sha256,
+            allow_uncreated_terminal_error=True,
+        )
+        self.assertFalse(allowed.resolved)
+        self.assertEqual(allowed.issues, ('uncreated_terminal_verification_error',))
+        self.assertEqual(len(allowed.bindings), 1)
+        self.assertEqual(allowed.bindings[0].attempt_id, before.attempt_id)
+
 
 if __name__ == '__main__': unittest.main()

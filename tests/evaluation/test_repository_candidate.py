@@ -168,6 +168,125 @@ class RepositoryCandidateTests(unittest.TestCase):
         self.assertFalse((self.root / "snapshot").exists())
         self.assertEqual(list(self.root.glob(".candidate-*")), [])
 
+    def test_windows_rename_retries_transient_permission_and_sharing_errors_until_success(self):
+        from agent.evaluation import repository_candidate as rc
+
+        for winerror, exc_type in ((5, PermissionError), (32, OSError), (33, OSError)):
+            with self.subTest(winerror=winerror):
+                destination = self.root / f"win-retry-{winerror}"
+                original_rename = Path.rename
+                attempts = {"count": 0}
+                sleeps = []
+
+                def flaky_rename(path, target):
+                    if path.name.startswith(".candidate-"):
+                        attempts["count"] += 1
+                        if attempts["count"] <= 2:
+                            err = exc_type(13, r"Access denied C:\Users\secret\sk-test")
+                            err.winerror = winerror
+                            raise err
+                    return original_rename(path, target)
+
+                with (
+                    patch.object(rc, "_is_windows", return_value=True),
+                    patch.object(Path, "rename", flaky_rename),
+                ):
+                    result = rc.freeze_candidate(
+                        self.baseline,
+                        self.generation,
+                        rc.CandidatePolicy(),
+                        destination,
+                        rename_sleeper=sleeps.append,
+                    )
+                self.assertTrue(result.ok, result)
+                self.assertEqual(attempts["count"], 3)
+                self.assertEqual(len(sleeps), 2)
+                self.assertGreater(sleeps[0], 0)
+                self.assertGreater(sleeps[1], sleeps[0])
+                self.assertEqual((destination / "src/a.py").read_bytes(), b"a=1\r\n")
+                self.assertEqual(list(self.root.glob(".candidate-*")), [])
+
+    def test_windows_rename_retry_exhaustion_cleans_staging_and_preserves_pathless_code(self):
+        from agent.evaluation import repository_candidate as rc
+
+        for winerror, exc_type in ((5, PermissionError), (32, OSError)):
+            with self.subTest(winerror=winerror):
+                destination = self.root / f"win-exhaust-{winerror}"
+                attempts = {"count": 0}
+                sleeps = []
+
+                def always_fail(path, target):
+                    if path.name.startswith(".candidate-"):
+                        attempts["count"] += 1
+                        err = exc_type(13, r"Locked C:\Users\secret\sk-leak-token")
+                        err.winerror = winerror
+                        raise err
+                    raise AssertionError("unexpected rename")
+
+                with (
+                    patch.object(rc, "_is_windows", return_value=True),
+                    patch.object(Path, "rename", always_fail),
+                ):
+                    result = rc.freeze_candidate(
+                        self.baseline,
+                        self.generation,
+                        rc.CandidatePolicy(),
+                        destination,
+                        rename_sleeper=sleeps.append,
+                    )
+                self.assertFalse(result.ok)
+                self.assertEqual(attempts["count"], 5)
+                self.assertEqual(len(sleeps), 4)
+                self.assertEqual(sleeps, sorted(sleeps))
+                self.assertEqual(result.error_code, f"rename_io_error:winerror={winerror}")
+                self.assertNotIn("C:", result.error_code)
+                self.assertNotIn("sk-leak", result.error_code)
+                self.assertFalse(destination.exists())
+                self.assertEqual(list(self.root.glob(".candidate-*")), [])
+
+    def test_windows_rename_never_retries_non_transient_or_posix_errors(self):
+        from agent.evaluation import repository_candidate as rc
+
+        cases = (
+            ("nt", FileExistsError, 183, 17, "rename_io_error:winerror=183"),
+            ("nt", FileNotFoundError, 2, 2, "rename_io_error:winerror=2"),
+            ("nt", PermissionError, 19, 13, "rename_io_error:winerror=19"),
+            ("nt", PermissionError, 1314, 13, "rename_io_error:winerror=1314"),
+            ("posix", PermissionError, None, 13, "rename_io_error:errno=13"),
+        )
+        for os_name, exc_type, winerror, err_no, expected_code in cases:
+            with self.subTest(os_name=os_name, exc=exc_type.__name__, winerror=winerror):
+                destination = self.root / f"no-retry-{os_name}-{winerror}-{err_no}"
+                attempts = {"count": 0}
+                sleeps = []
+
+                def fail_once(path, target):
+                    if path.name.startswith(".candidate-"):
+                        attempts["count"] += 1
+                        err = exc_type(err_no, r"Denied D:\private\secret")
+                        if winerror is not None:
+                            err.winerror = winerror
+                        raise err
+                    raise AssertionError("unexpected rename")
+
+                with (
+                    patch.object(rc, "_is_windows", return_value=(os_name == "nt")),
+                    patch.object(Path, "rename", fail_once),
+                ):
+                    result = rc.freeze_candidate(
+                        self.baseline,
+                        self.generation,
+                        rc.CandidatePolicy(),
+                        destination,
+                        rename_sleeper=sleeps.append,
+                    )
+                self.assertFalse(result.ok)
+                self.assertEqual(attempts["count"], 1)
+                self.assertEqual(sleeps, [])
+                self.assertEqual(result.error_code, expected_code)
+                self.assertFalse(destination.exists())
+                self.assertEqual(list(self.root.glob(".candidate-*")), [])
+
 
 from agent.evaluation.repository_candidate import CandidatePolicy,freeze_candidate
 

@@ -172,8 +172,10 @@ def run_native(work, base, revision, root, client, trial, remaining_requests):
     if pins is FLASK5063:
         task = member_spec(task)
     cleaned = audit is not None
-    checked = observations[-1].identity.source_sha256 if len(observations) > 1 else ""
-    rejected = bool(observations and observations[-1].rejected_post_cases)
+    uncreated = audit_issues == ("uncreated_terminal_verification_error",)
+    checked = ("" if uncreated
+               else (observations[-1].identity.source_sha256 if len(observations) > 1 else ""))
+    rejected = not uncreated and bool(observations and observations[-1].rejected_post_cases)
     reason = result.status.value
     if rejected:
         reason = "candidate_post_rejected"

@@ -231,17 +231,24 @@ class NativeXarray4493Runner:
                 or runner_identity(execution_deadline=self._end)!=self._code
                 or not ownership.recovery_confirmed(recover_xarray4493(self.owner_root))):
             raise ValueError('Global Xarray cleanup or source audit incomplete')
+        sealed_count=self.sealed_container_count()
+        allow_uncreated=(sealed_count is not None
+                         and sealed_count==len(self.receipts)==len(self.native_attempts))
         return bind_native_receipts(result,spec=self.task,runtime_root=runtime_root,
             configured_runtime_root=self.runtime_root,generation_root=self.generation_root,
             receipts=self.receipts,native_attempts=tuple(self.native_attempts),source_reader=self._source,
             receipt_prefix='native_receipt=',case_mapping=self.case_mapping,expected_image=profile.IMAGE,
-            expected_environment_sha256=self.environment_sha)
+            expected_environment_sha256=self.environment_sha,
+            allow_uncreated_terminal_error=allow_uncreated)
 
-    def terminal_journal_matches(self) -> bool:
-        return ownership.terminal_journal_matches(
+    def sealed_container_count(self) -> int | None:
+        return ownership.sealed_container_count(
             self.lease, directory=self.owner_root, pins=XARRAY4493, owner=self._owner,
             deadlines=self._deadlines, token=None,
         )
+
+    def terminal_journal_matches(self) -> bool:
+        return self.sealed_container_count() is not None
 
     def finalize_resources(self):
         """Close this original active owner before durable graph END, without replay."""

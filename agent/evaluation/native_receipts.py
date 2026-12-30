@@ -73,7 +73,8 @@ def bind_native_receipts(result, *, spec, runtime_root, configured_runtime_root,
                          generation_root, receipts, native_attempts, source_reader,
                          receipt_prefix, case_mapping, expected_image,
                          expected_environment_sha256,
-                         baseline_error_policy: NativeBaselineErrorPolicy | None = None) -> NativeReceiptAudit:
+                         baseline_error_policy: NativeBaselineErrorPolicy | None = None,
+                         allow_uncreated_terminal_error: bool = False) -> NativeReceiptAudit:
     """Require agreement of native data, original summaries, RunRecord and source.
 
     The caller supplies original checkpoint state and independently obtained pins.
@@ -84,11 +85,56 @@ def bind_native_receipts(result, *, spec, runtime_root, configured_runtime_root,
         state = result.state or {}
         acceptance = state.get('acceptance')
         accepted = type(acceptance) is AcceptanceResult and acceptance.accepted is True
-        if (native_attempts == () and not receipts and not state.get('verification_attempts')
+        attempts = state.get('verification_attempts', ())
+        if (native_attempts == () and not receipts and not attempts
                 and result.status is DurableRunStatus.FAILED and state.get('outcome') is WorkflowOutcome.FAILED
                 and state.get('runtime_error_code') and not accepted):
             # Architect can terminate before baseline. There are no native results to grade.
             return NativeReceiptAudit(False, ('no_native_attempts',))
+        uncreated_terminal = (
+            allow_uncreated_terminal_error is True
+            and not accepted
+            and result.status is DurableRunStatus.COMPLETED
+            and result.error_code is None
+            and state.get('outcome') is WorkflowOutcome.FAILED
+            and state.get('verification_status') is VerificationStatus.VERIFICATION_ERROR
+            and isinstance(attempts, (tuple, list))
+            and 1 <= len(attempts) <= 4
+            and type(native_attempts) is tuple
+            and len(native_attempts) == len(receipts) == len(attempts) - 1
+        )
+        if uncreated_terminal and not native_attempts:
+            if (type(spec) is not NativeTaskSpec
+                    or (baseline_error_policy is not None
+                        and type(baseline_error_policy) is not NativeBaselineErrorPolicy)):
+                return NativeReceiptAudit(False, ('native_audit_inputs_invalid',))
+            original = bind_attempt_receipts(result, runtime_root=runtime_root,
+                configured_runtime_root=configured_runtime_root, generation_root=generation_root,
+                receipts=receipts, source_reader=source_reader, receipt_prefix=receipt_prefix,
+                allow_unreceipted_terminal_error=True)
+            if original:
+                return NativeReceiptAudit(False, ('native_receipt_set_mismatch',))
+            record_path = WorkspacePathResolver(runtime_root).resolve_file(result.record_ref)
+            if (not record_path.ok or not has_single_regular_file_link(record_path.path)
+                    or record_path.path.stat().st_size > 256 * 1024):
+                return NativeReceiptAudit(False, ('original_record_unavailable',))
+            record = RunRecord.from_dict(json.loads(record_path.path.read_text(encoding='utf-8')))
+            policy = result.repair_policy
+            default = RepairPolicy.REGRESSION_ONLY.value
+            if (type(policy) is not RepairPolicy
+                    or state.get('applied_repair_policy', policy.value) != policy.value
+                    or (record.budget or {}).get('repair_policy', default) != policy.value):
+                return NativeReceiptAudit(False, ('repair_policy_mismatch',))
+            if (record.workflow_outcome != state['outcome'].value
+                    or record.verification_status != state['verification_status'].value
+                    or record.error_code != result.error_code):
+                return NativeReceiptAudit(False, ('original_record_outcome_mismatch',))
+            repair_count = state.get('repair_attempts')
+            if (type(repair_count) is not int or repair_count != 0
+                    or (attempts[0].phase, attempts[0].repair_attempt) != ('baseline', 0)
+                    or attempts[0].task_id != spec.instance_id):
+                return NativeReceiptAudit(False, ('original_repair_count_mismatch',))
+            return NativeReceiptAudit(False, ('uncreated_terminal_verification_error',), ())
         if (type(spec) is not NativeTaskSpec or type(native_attempts) is not tuple
                 or not 1 <= len(native_attempts) <= 4
                 or any(type(a) is not NativeAttemptResult for a in native_attempts)
@@ -112,7 +158,8 @@ def bind_native_receipts(result, *, spec, runtime_root, configured_runtime_root,
             return NativeReceiptAudit(False, ('invalid_native_acceptance',))
         original = bind_attempt_receipts(result,runtime_root=runtime_root,
             configured_runtime_root=configured_runtime_root,generation_root=generation_root,
-            receipts=receipts,source_reader=source_reader,receipt_prefix=receipt_prefix)
+            receipts=receipts,source_reader=source_reader,receipt_prefix=receipt_prefix,
+            allow_unreceipted_terminal_error=uncreated_terminal)
         record_path = WorkspacePathResolver(runtime_root).resolve_file(result.record_ref)
         if (not record_path.ok or not has_single_regular_file_link(record_path.path)
                 or record_path.path.stat().st_size>256*1024):
@@ -135,7 +182,17 @@ def bind_native_receipts(result, *, spec, runtime_root, configured_runtime_root,
         by_id = {a.attempt_id:a for a in state['verification_attempts']}
         ordered = sorted(original,key=lambda v:(v['phase']!='baseline',v['repair_attempt']))
         repair_count = state.get('repair_attempts')
-        if (type(repair_count) is not int or not 0 <= repair_count <= 2
+        if uncreated_terminal:
+            trailing = attempts[-1]
+            full_phases = [(v['phase'], v['repair_attempt']) for v in ordered] + [
+                (trailing.phase, trailing.repair_attempt)
+            ]
+            if (type(repair_count) is not int or not 0 <= repair_count <= 2
+                    or len(ordered) != repair_count + 1
+                    or trailing.task_id != spec.instance_id
+                    or full_phases != [('baseline', 0)] + [('post', i) for i in range(len(ordered))]):
+                return NativeReceiptAudit(False, ('original_repair_count_mismatch',))
+        elif (type(repair_count) is not int or not 0 <= repair_count <= 2
                 or len(ordered) != repair_count + 2 and accepted
                 or len(ordered) not in (repair_count + 1, repair_count + 2)
                 or [(v['phase'], v['repair_attempt']) for v in ordered]
@@ -154,7 +211,7 @@ def bind_native_receipts(result, *, spec, runtime_root, configured_runtime_root,
                 return NativeReceiptAudit(False,('original_native_identity_mismatch',))
             expected_status = VerificationCheckStatus.PASS if native.exit_code==0 else VerificationCheckStatus.FAIL
             rejected_post = (
-                not accepted and item is ordered[-1] and native.rejected_post_cases
+                not accepted and not uncreated_terminal and item is ordered[-1] and native.rejected_post_cases
                 and state['outcome'] is WorkflowOutcome.FAILED
                 and state['verification_status'] is VerificationStatus.VERIFICATION_ERROR
                 and summary is not None and summary.status is VerificationCheckStatus.EXECUTION_ERROR
@@ -170,6 +227,8 @@ def bind_native_receipts(result, *, spec, runtime_root, configured_runtime_root,
                 item['phase'],item['repair_attempt'],identity.source_sha256))
             evidence.append(native)
             summaries.append(summary)
+        if uncreated_terminal:
+            return NativeReceiptAudit(False, ('uncreated_terminal_verification_error',), tuple(bindings))
         if not accepted:
             return NativeReceiptAudit(False, ('graph_outcome_not_accepted',), tuple(bindings))
         baseline, post = (summaries[0],), (summaries[-1],)

@@ -344,3 +344,188 @@ class TerminalEvidenceTests(R8Fixture):
                 count = min(truncate, 6)
                 self.assertEqual((report["api_requests"], report["held_microcny"]), (count, 0))
                 self.assertEqual(report["conservative_cny"], "0.00026" if count == 1 else "0.00156")
+
+    def _record_clean_container(self, lease, pins, index):
+        """Record one container in the lease and cleanly mark it removed like real Docker."""
+        name = f"{pins.name_prefix}{index:032x}"
+        cid = f"{index:064x}"
+        image_id = "sha256:" + ("a" * 64)
+        inputs = ownership.ordinary(lease["directory"], pins=pins) / f"case-{index}"
+        inputs.mkdir(exist_ok=True)
+        ownership.begin_container(lease, name, inputs, image_id, pins=pins)
+        ownership.confirm_container(lease, name, {
+            "Id": cid,
+            "Name": "/" + name,
+            "Image": image_id,
+            "Created": "2026-12-30T07:38:59.975220225Z",
+            "Config": {
+                "Image": pins.image,
+                "Labels": {"org.opencontainers.image.version": "22.04", pins.label: lease["owner"]},
+            },
+        }, pins=pins)
+        lease["containers"][-1]["removed"] = True
+        ownership.save_lease(lease, pins=pins)
+
+    def test_post_freeze_failure_before_container_creation_seals_cleanly_without_halting_cohort(self):
+        from agent.evaluation.repository_candidate import CandidateSnapshotResult, freeze_candidate
+
+        freeze_calls = {"count": 0}
+        container_seq = {"n": 0}
+
+        def observe_with_container(prepared, lease, *, pins, **kwargs):
+            # Record real-style baseline container in lease; post never reaches observe.
+            container_seq["n"] += 1
+            self._record_clean_container(lease, pins, container_seq["n"])
+            from agent.evaluation.native_generic_candidate import validate_guest
+            from tests.evaluation.test_native_r6_profiles import _synthetic_task_and_logs
+            _, _, before, after = _synthetic_task_and_logs(pins.key)
+            edits = json.loads((prepared.inputs / "candidate.json").read_bytes())
+            passed = any("return 3" in p.read_text() for p in (prepared.directory / "sealed").rglob("core.py"))
+            payload = dict(phase="completed", candidate_import_verified=True, cleanup_children=True,
+                           source_unchanged=True, candidate_sha256=prepared.candidate_sha256,
+                           environment_sha256=prepared.environment_sha256, exit_code=0 if passed else 1,
+                           native_log=after if passed else before, native_stderr="",
+                           edits={e["path"]: e["after"] for e in edits})
+            validate_guest(prepared, payload, execution_deadline=kwargs["execution_deadline"])
+            (prepared.directory / "guest-result.json").write_text(json.dumps(payload))
+            return dict(status="OBSERVED", cleanup_complete=True, creation_unknown=False, gate_released=True)
+
+        def fail_first_trial_post_freeze(baseline, generation, policy, destination, **kwargs):
+            freeze_calls["count"] += 1
+            # Call 1 is trial 1 baseline; call 2 is trial 1 post (before container creation).
+            if freeze_calls["count"] == 2:
+                return CandidateSnapshotResult(False, error_code="rename_io_error:winerror=5")
+            return freeze_candidate(baseline, generation, policy, destination, **kwargs)
+
+        self.truncate_from = 99
+        self.replies = self.panel_replies(direct=True)
+        with (
+            patch("agent.evaluation.native_nontls_container.observe", observe_with_container),
+            patch("agent.evaluation.native_generic_runner.freeze_candidate", fail_first_trial_post_freeze),
+        ):
+            report = self.invoke("C0", "0.80")
+        first = report["trials"][0]
+        self.assertEqual(first["state"], "finished")
+        self.assertFalse(first["accepted"])
+        self.assertFalse(first["resolved"])
+        self.assertFalse(first["audited"])
+        self.assertFalse(first["graph_completed"])
+        self.assertEqual(first["infra_error"], "native_verification_error")
+        self.assertEqual((first["cleanup"], first["seal"]), ("CLEANED", "owner_sealed"))
+        self.assertEqual(first["audit_issues"], ("uncreated_terminal_verification_error",))
+        self.assertEqual(first["checked_sha256"], "")
+        # Cohort did NOT falsely halt with cleanup_unsealed; remaining 3 trials completed and resolved.
+        self.assertIsNone(report["stop_reason"])
+        self.assertEqual((report["started"], report["finished"], report["resolved"]), (4, 4, 3))
+
+    def test_baseline_freeze_failure_with_empty_sealed_containers_seals_cleanly(self):
+        from agent.evaluation.repository_candidate import CandidateSnapshotResult, freeze_candidate
+
+        freeze_calls = {"count": 0}
+
+        def fail_first_trial_baseline_freeze(baseline, generation, policy, destination, **kwargs):
+            freeze_calls["count"] += 1
+            if freeze_calls["count"] == 1:
+                return CandidateSnapshotResult(False, error_code="rename_io_error:winerror=32")
+            return freeze_candidate(baseline, generation, policy, destination, **kwargs)
+
+        self.truncate_from = 99
+        self.replies = chain(
+            [
+                ("ResearchStep", {"reasoning": "inspect", "hypothesis": "check solve"}),
+                ("ResearchEvaluation", {"reasoning": "yes", "is_valid": True}),
+                "update solve",
+                json.dumps({"tasks": [{"file_path": "sphinx/core.py", "logical_task": "solve",
+                                       "atomic_tasks": [{"atomic_task": "update solve"}]}]}),
+            ],
+            islice(self.panel_replies(direct=True), 6, None),
+        )
+        with patch("agent.evaluation.native_generic_runner.freeze_candidate", fail_first_trial_baseline_freeze):
+            report = self.invoke("C0", "0.80")
+        first = report["trials"][0]
+        self.assertFalse(first["accepted"])
+        self.assertFalse(first["resolved"])
+        self.assertEqual(first["infra_error"], "native_verification_error")
+        self.assertEqual((first["cleanup"], first["seal"]), ("CLEANED", "owner_sealed"))
+        self.assertEqual(first["audit_issues"], ("uncreated_terminal_verification_error",))
+        self.assertIsNone(report["stop_reason"])
+        self.assertEqual((report["started"], report["finished"], report["resolved"]), (4, 4, 3))
+
+    def test_created_container_without_receipt_still_reports_native_binding_conflict(self):
+        container_seq = {"n": 0}
+
+        def observe_creates_container_then_fails_on_post(prepared, lease, *, pins, **kwargs):
+            container_seq["n"] += 1
+            self._record_clean_container(lease, pins, container_seq["n"])
+            edits = json.loads((prepared.inputs / "candidate.json").read_bytes())
+            if edits:
+                # Container #2 WAS created in lease, but observation failed without issuing a receipt!
+                return dict(status="ERROR", cleanup_complete=True, creation_unknown=False, gate_released=False)
+            from agent.evaluation.native_generic_candidate import validate_guest
+            from tests.evaluation.test_native_r6_profiles import _synthetic_task_and_logs
+            _, _, before, _ = _synthetic_task_and_logs(pins.key)
+            payload = dict(phase="completed", candidate_import_verified=True, cleanup_children=True,
+                           source_unchanged=True, candidate_sha256=prepared.candidate_sha256,
+                           environment_sha256=prepared.environment_sha256, exit_code=1,
+                           native_log=before, native_stderr="", edits={})
+            validate_guest(prepared, payload, execution_deadline=kwargs["execution_deadline"])
+            (prepared.directory / "guest-result.json").write_text(json.dumps(payload))
+            return dict(status="OBSERVED", cleanup_complete=True, creation_unknown=False, gate_released=True)
+
+        self.truncate_from = 99
+        self.replies = self.panel_replies(direct=True)
+        with patch("agent.evaluation.native_nontls_container.observe", observe_creates_container_then_fails_on_post):
+            report = self.invoke("C0", "0.80")
+        first = report["trials"][0]
+        self.assertFalse(first["accepted"])
+        self.assertFalse(first["resolved"])
+        self.assertEqual((first["cleanup"], first["seal"]), ("UNKNOWN", ""))
+        self.assertEqual(first["audit_issues"], ("native_binding_conflict",))
+        self.assertEqual((report["started"], report["stop_reason"]), (1, "cleanup_unsealed"))
+
+    def test_unsealed_or_in_flight_lease_on_pre_container_failure_still_halts(self):
+        from agent.evaluation.repository_candidate import CandidateSnapshotResult, freeze_candidate
+
+        for fault in ("unsealed", "creation_unknown", "residual_container"):
+            with self.subTest(fault=fault):
+                self.out = self.root / f"pre-container-{fault}"
+                self.calls = []
+                freeze_calls = {"count": 0}
+
+                def fail_baseline_freeze(baseline, generation, policy, destination, **kwargs):
+                    freeze_calls["count"] += 1
+                    if freeze_calls["count"] == 1:
+                        return CandidateSnapshotResult(False, error_code="rename_io_error:winerror=5")
+                    return freeze_candidate(baseline, generation, policy, destination, **kwargs)
+
+                save = ownership.save_lease
+
+                def tamper_lease(lease, *, pins):
+                    journal = dict(lease)
+                    if "terminal_seal" in journal:
+                        if fault == "unsealed":
+                            journal.pop("terminal_seal", None)
+                        elif fault == "creation_unknown":
+                            journal["creation_unknown"] = True
+                        elif fault == "residual_container":
+                            journal["containers"] = [{
+                                "name": f"{pins.name_prefix}{'1'*32}",
+                                "id": "1" * 64,
+                                "created_at": "2026-12-30T07:38:59Z",
+                                "image_id": "sha256:" + ("a" * 64),
+                                "inputs": lease["directory"],
+                                "removed": False,
+                            }]
+                    save(journal, pins=pins)
+
+                self.truncate_from = 99
+                self.replies = self.panel_replies(direct=True)
+                with (
+                    patch("agent.evaluation.native_generic_runner.freeze_candidate", fail_baseline_freeze),
+                    patch.object(ownership, "save_lease", tamper_lease),
+                ):
+                    report = self.invoke("C0", "0.80")
+                first = report["trials"][0]
+                self.assertEqual((first["cleanup"], first["seal"]), ("UNKNOWN", ""))
+                self.assertFalse(first["resolved"])
+                self.assertEqual((report["started"], report["stop_reason"]), (1, "cleanup_unsealed"))

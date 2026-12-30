@@ -89,5 +89,49 @@ class AttemptReceiptTests(unittest.TestCase):
         changed = replace(self.result, state={**self.result.state,'verification_attempts':(), 'acceptance':None})
         with self.assertRaises(ValueError): self.bind([], changed)
 
+    def test_unreceipted_terminal_error_attempt_requires_explicit_opt_in_and_strict_shape(self):
+        baseline, post = self.result.state['verification_attempts']
+        err_summary = replace(post.result, status=VerificationCheckStatus.EXECUTION_ERROR,
+                              exit_code=None, report=None,
+                              message='Native test verification incomplete (freeze_candidate:rename_io_error:winerror=5)')
+        failed_post = replace(post, result=err_summary)
+        unaccepted = replace(self.result, state={
+            **self.result.state,
+            'verification_attempts': (baseline, failed_post),
+            'acceptance': AcceptanceResult(False, AcceptanceReason.EVIDENCE_INSUFFICIENT),
+        })
+        # Default (opt-in disabled) must still reject missing post receipt.
+        with self.assertRaises(ValueError):
+            self.bind([self.receipts[0]], unaccepted)
+        # Explicit opt-in binds baseline and permits the single unreceipted terminal EXECUTION_ERROR.
+        bound = bind_attempt_receipts(
+            unaccepted, runtime_root=self.runtime, configured_runtime_root=self.runtime,
+            generation_root=self.generation, receipts=[self.receipts[0]],
+            source_reader=lambda: self.source, receipt_prefix='native_receipt=',
+            allow_unreceipted_terminal_error=True,
+        )
+        self.assertEqual([item['attempt_id'] for item in bound], [baseline.attempt_id])
+        # Accepted state, non-EXECUTION_ERROR status, or baseline missing receipt must still fail.
+        accepted_result = replace(unaccepted, state={
+            **unaccepted.state, 'acceptance': AcceptanceResult(True, AcceptanceReason.ACCEPTED),
+        })
+        with self.assertRaises(ValueError):
+            bind_attempt_receipts(
+                accepted_result, runtime_root=self.runtime, configured_runtime_root=self.runtime,
+                generation_root=self.generation, receipts=[self.receipts[0]],
+                source_reader=lambda: self.source, receipt_prefix='native_receipt=',
+                allow_unreceipted_terminal_error=True,
+            )
+        non_err_post = replace(post, result=replace(post.result, status=VerificationCheckStatus.FAIL,
+                                                    exit_code=1, report=None, message='no receipt'))
+        bad_status = replace(unaccepted, state={**unaccepted.state, 'verification_attempts': (baseline, non_err_post)})
+        with self.assertRaises(ValueError):
+            bind_attempt_receipts(
+                bad_status, runtime_root=self.runtime, configured_runtime_root=self.runtime,
+                generation_root=self.generation, receipts=[self.receipts[0]],
+                source_reader=lambda: self.source, receipt_prefix='native_receipt=',
+                allow_unreceipted_terminal_error=True,
+            )
+
 
 if __name__ == '__main__': unittest.main()

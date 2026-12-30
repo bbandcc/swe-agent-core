@@ -207,6 +207,66 @@ class GenericNoTlsProfileAndRunnerTests(unittest.TestCase):
                 self.assertIs(runner.bind_attempts(feedback, runtime_root=runtime_root),
                               RepairPolicy.BOUNDED_F2P_FEEDBACK)
 
+    def test_freeze_candidate_failure_preserves_safe_error_subcode_without_paths(self):
+        from agent.evaluation.repository_candidate import CandidateSnapshotResult
+
+        task, _ = _synthetic_flask_task()
+        profile = REVIEWED_RUNNER_PROFILES['flask5063']
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(ownership, 'command', side_effect=AssertionError('no Docker RPC')),
+        ):
+            root = Path(tmp).resolve()
+            baseline = root / 'baseline'
+            generation = root / 'generation'
+            owner_root = root / 'owner'
+            runtime_root = root / 'runtime'
+            _make_synthetic_flask_repo(baseline)
+            shutil.copytree(baseline, generation)
+            model_sha = tree_fingerprint(baseline)
+            identity = RunIdentity(
+                'generic-freeze-err',
+                'generic-thread',
+                task.instance_id,
+                WorkspaceIdentity.from_root(generation),
+            )
+            with ownership.lease_owner(owner_root, pins=FLASK5063) as lease:
+                runner = GenericNoTlsNativeRunner(
+                    profile,
+                    task,
+                    identity,
+                    baseline_root=baseline,
+                    generation_root=generation,
+                    control_root=root / 'control',
+                    runtime_root=runtime_root,
+                    lease=lease,
+                    owner_root=owner_root,
+                    expected_model_tree_sha256=model_sha,
+                    prepare_candidate=lambda snapshot, directory, deadline: None,
+                    expected_image=FLASK5063.image,
+                )
+                attempt = VerificationAttempt.started(
+                    run_id=identity.run_id,
+                    task_id=task.instance_id,
+                    phase='baseline',
+                    repair_attempt=0,
+                    spec_index=0,
+                    spec=runner.spec,
+                    attempt_ordinal=0,
+                    workspace_revision=WorkspaceRevision.unknown(WorkspaceRevisionReason.NOT_GIT),
+                )
+                self.assertTrue(runner.bind_attempt(attempt))
+                with patch(
+                    'agent.evaluation.native_generic_runner.freeze_candidate',
+                    return_value=CandidateSnapshotResult(False, error_code='rename_io_error:winerror=5'),
+                ):
+                    result = runner.run(runner.spec)
+                self.assertEqual(result.status, VerificationCheckStatus.EXECUTION_ERROR)
+                self.assertIn('freeze_candidate:rename_io_error:winerror=5', result.message)
+                self.assertNotIn('native_receipt=', result.message)
+                self.assertNotIn('\n', result.message)
+                self.assertNotIn(str(root), result.message)
+
 
 if __name__ == '__main__':
     unittest.main()

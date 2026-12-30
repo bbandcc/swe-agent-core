@@ -5,7 +5,19 @@ import hashlib
 import json
 from pathlib import Path
 
+from agent.verification.contracts import VerificationCheckStatus
 from agent.workspace import WorkspacePathResolver, has_single_regular_file_link
+
+
+def _is_unreceipted_terminal_error(attempt, receipt_prefix: str) -> bool:
+    result = attempt.result
+    if (result is None
+            or result.status is not VerificationCheckStatus.EXECUTION_ERROR
+            or result.report is not None
+            or result.exit_code is not None
+            or not isinstance(result.message, str)):
+        return False
+    return not any(line.startswith(receipt_prefix) for line in result.message.splitlines())
 
 
 def read_original_record(result, *, runtime_root, configured_runtime_root, generation_root):
@@ -39,18 +51,28 @@ def read_original_record(result, *, runtime_root, configured_runtime_root, gener
 
 def bind_attempt_receipts(result, *, runtime_root, configured_runtime_root,
                           generation_root, receipts, source_reader,
-                          receipt_prefix: str) -> list[dict]:
+                          receipt_prefix: str,
+                          allow_unreceipted_terminal_error: bool = False) -> list[dict]:
     """Share the audit check between the two concrete research adapters."""
     read_original_record(result, runtime_root=runtime_root, configured_runtime_root=configured_runtime_root,
                          generation_root=generation_root)
     state = result.state or {}
     identity = state["run_identity"]
     attempts = state.get("verification_attempts", ())
-    if (not attempts or not receipts
-            or len({a.attempt_id for a in attempts}) != len(attempts)):
+    accepted = state.get("acceptance") is not None and state["acceptance"].accepted is True
+    if not attempts or len({a.attempt_id for a in attempts}) != len(attempts):
         raise ValueError("Original verification attempts must be non-empty and unique.")
     if any(a.run_id != identity.run_id or a.task_id != identity.task_id for a in attempts):
         raise ValueError("Verification attempts belong to another identity.")
+    unreceipted_terminal = (
+        allow_unreceipted_terminal_error is True
+        and not accepted
+        and len(receipts) == len(attempts) - 1
+        and _is_unreceipted_terminal_error(attempts[-1], receipt_prefix)
+    )
+    if not receipts and not unreceipted_terminal:
+        raise ValueError("Original verification attempts must be non-empty and unique.")
+    expected_attempts = attempts[:-1] if unreceipted_terminal else attempts
     bound, receipt_ids, attempt_ids = [], set(), set()
     for receipt in receipts:
         receipt_id = receipt.get("receipt_id")
@@ -59,7 +81,7 @@ def bind_attempt_receipts(result, *, runtime_root, configured_runtime_root,
             raise ValueError("Receipt identities must be non-empty and unique.")
         receipt_ids.add(receipt_id)
         token = receipt_prefix + receipt_id
-        matches = [a for a in attempts if a.result is not None and a.run_id == result.run_id
+        matches = [a for a in expected_attempts if a.result is not None and a.run_id == result.run_id
                    and token in a.result.message.splitlines()]
         digest = (hashlib.sha256(json.dumps(asdict(matches[0].result), sort_keys=True,
                   default=str).encode()).hexdigest() if len(matches) == 1 else None)
@@ -73,10 +95,10 @@ def bind_attempt_receipts(result, *, runtime_root, configured_runtime_root,
                       "phase": attempt.phase, "run_id": result.run_id,
                       "task_id": attempt.task_id, "repair_attempt": attempt.repair_attempt,
                       "record_ref": result.record_ref})
-    if (attempt_ids != {a.attempt_id for a in attempts}
+    if (attempt_ids != {a.attempt_id for a in expected_attempts}
             or result.audit_incomplete or not result.record_ref):
         raise ValueError("Research audit is incomplete.")
-    if state.get("acceptance") is not None and state["acceptance"].accepted:
+    if accepted:
         posts = [item for item in bound if item["phase"] == "post"]
         final = max(posts, key=lambda item: item["repair_attempt"]) if posts else None
         if final is None or hashlib.sha256(source_reader()).hexdigest() != final["receipt"]["source_hash"]:

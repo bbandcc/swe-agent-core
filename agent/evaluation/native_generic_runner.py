@@ -53,6 +53,25 @@ def _sha(data: bytes) -> str:
     return sha256(data).hexdigest()
 
 
+_SAFE_ERROR_CODE = re.compile(r'^[a-z][a-z0-9_:=]{0,95}$')
+
+
+def _safe_os_error_code(error: OSError) -> str:
+    winerror = getattr(error, 'winerror', None)
+    if type(winerror) is int and winerror > 0:
+        return f'os_error:winerror={winerror}'
+    err_no = getattr(error, 'errno', None)
+    if type(err_no) is int and err_no > 0:
+        return f'os_error:errno={err_no}'
+    if isinstance(error, PermissionError):
+        return 'os_error:permission_denied'
+    if isinstance(error, FileExistsError):
+        return 'os_error:file_exists'
+    if isinstance(error, FileNotFoundError):
+        return 'os_error:file_not_found'
+    return 'os_error'
+
+
 @dataclass(frozen=True, slots=True)
 class NoTlsRunnerProfile:
     """Closed declarative profile for one reviewed NoTLS native task runner."""
@@ -437,15 +456,20 @@ class GenericNoTlsNativeRunner:
             max_entries=self._active_profile().candidate_policy.max_entries,
         )[1]
 
-    def _unverified(self, spec) -> VerificationResult:
+    def _unverified(self, spec, *, detail_code: str | None = None) -> VerificationResult:
         display = self._active_profile().display_name
+        message = f'Native {display} verification incomplete'
+        if (isinstance(detail_code, str)
+                and _SAFE_ERROR_CODE.fullmatch(detail_code)
+                and not detail_code.startswith('native_receipt=')):
+            message = f'{message} ({detail_code})'
         return VerificationResult.create(
             name=spec.name,
             argv=spec.argv,
             cwd=spec.cwd,
             status=VerificationCheckStatus.EXECUTION_ERROR,
             exit_code=None,
-            message=f'Native {display} verification incomplete',
+            message=message,
         )
 
     def _run_attempt(
@@ -474,7 +498,10 @@ class GenericNoTlsNativeRunner:
             case.mkdir()
             sealed = freeze_candidate(self._baseline, self.generation_root, profile.candidate_policy, case / 'snapshot')
             if not sealed.ok:
-                raise ValueError(f'{profile.display_name} candidate rejected')
+                code = (sealed.error_code
+                        if isinstance(sealed.error_code, str) and _SAFE_ERROR_CODE.fullmatch(sealed.error_code)
+                        else 'rejected')
+                return self._unverified(spec, detail_code=f'freeze_candidate:{code}')
             prepared = prepare_fn(sealed.snapshot, case / 'prepared', end)
             pandas_root = getattr(self, '_pandas_root', None)
             environment = prepared.environment_sha256
@@ -548,7 +575,9 @@ class GenericNoTlsNativeRunner:
                 'result_digest': _sha(json.dumps(summary, sort_keys=True, default=str).encode()),
             })
             return verification
-        except (OSError, ValueError, TypeError, KeyError):
+        except OSError as error:
+            return self._unverified(spec, detail_code=_safe_os_error_code(error))
+        except (ValueError, TypeError, KeyError):
             return self._unverified(spec)
 
     def run(self, spec) -> VerificationResult:
@@ -580,6 +609,11 @@ class GenericNoTlsNativeRunner:
         recovery = native_nontls_lease.recover(self._owner_root, pins=profile.pins)
         if not native_nontls_lease.recovery_confirmed(recovery):
             raise ValueError(cleanup_error_message or f'{profile.display_name} resource cleanup unconfirmed')
+        sealed_count = self.sealed_container_count()
+        allow_uncreated = (
+            sealed_count is not None
+            and sealed_count == len(self._receipts) == len(self._native)
+        )
         return bind_fn(
             result,
             spec=self._observed_task,
@@ -594,6 +628,7 @@ class GenericNoTlsNativeRunner:
             expected_image=expected_image,
             expected_environment_sha256=self._environment,
             baseline_error_policy=profile.baseline_error_policy,
+            allow_uncreated_terminal_error=allow_uncreated,
         )
 
     @property
@@ -611,12 +646,15 @@ class GenericNoTlsNativeRunner:
             expected_image=profile.pins.image,
         )
 
-    def terminal_journal_matches(self) -> bool:
+    def sealed_container_count(self) -> int | None:
         pins = self._active_profile().pins
-        return native_nontls_lease.terminal_journal_matches(
+        return native_nontls_lease.sealed_container_count(
             self._lease, directory=self._owner_root, pins=pins, owner=self._owner,
             deadlines=self._deadlines, token=_PROFILE_SEAL_TOKENS[pins.key],
         )
+
+    def terminal_journal_matches(self) -> bool:
+        return self.sealed_container_count() is not None
 
     def finalize_resources(self) -> dict[str, str]:
         """Close this original active owner before durable graph END, without replay."""

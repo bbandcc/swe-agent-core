@@ -137,7 +137,9 @@ uv run --locked python -m compileall -q agent tests
 
 R11 收紧控制面校验及编辑解析重试。R12 在修复研究阶段只传入不可信状态摘要与匿名用例 ID。局部片段放不下时整体省略，反馈转义后最多 1,024 B，模型输入值合计最多 8,192 B。行号或符号定位的 2,048 B 文件窗口最多预留四分之一给上文，显式字节读仍从指定偏移开始。
 
-C11 仅显式启用，组合两轮 Architect 研究和重叠证据压缩，关闭思考，输出上限 2,048 tokens。C0–C10 的配置摘要保持不变。离线重叠读页样例仅验证保留线索，不能推断解题率。
+C11 仅显式启用，组合两轮 Architect 研究和重叠证据压缩，关闭思考，输出上限 2,048 tokens。C0–C11 的配置摘要保持不变。离线重叠读页样例仅验证保留线索，不能推断解题率。
+
+针对 `feaaba3` C0 早停暴露的两项底层缺陷，离线收紧两处边界：① Windows 下 `freeze_candidate` 的 staging 目录原子重命名仅对瞬时权限/共享锁（`PermissionError`、`winerror` 为 `5`/`32`/`33`）执行有界递增短重试（默认最多 5 次、支持测试注入零延迟 sleeper），绝不对 `FileExistsError`/`FileNotFoundError`/符号链接或安全拒绝重试，耗尽后完整清理 staging，并在快照结果与 `GenericNoTlsNativeRunner` 中保留无密无路径的代码自有错误子码；② 后置或基线验证在容器创建前失败（如 `freeze_candidate` 失败）时，仅当锁定读取的已封口磁盘租约 `owner/lease.json` 证明 `closed=true`、`cleanup_complete=true`、`creation_in_flight=false`、`creation_unknown=false`、全部容器已移除、`terminal_seal.owner==owner` 且已记录容器数与已签发回执数一致时，才准确呈报 `CLEANED/owner_sealed` 与 `uncreated_terminal_verification_error`（同时保持 `accepted=false`、`resolved=false`、`infra_error=native_verification_error` 绝不误收），反向凡已创建容器缺回执、未封口或存在残留仍严格报 `native_binding_conflict` 与 `cleanup=UNKNOWN/cleanup_unsealed`。
 
 实现与单测入口见 [scripts/demo_s1_editor.py](../scripts/demo_s1_editor.py) 与 [tests/test_s5d2_ci_contract.py](../tests/test_s5d2_ci_contract.py)。
 

@@ -191,18 +191,35 @@ def terminal_owner_is_sealed(lease,*,pins,token=None):
         and all(row.get('removed') is True for row in containers))
 
 
-def terminal_journal_matches(lease, *, directory, pins, owner, deadlines, token):
-    """Read the final journal under lock and bind it to the original runner."""
+def sealed_container_count(lease, *, directory, pins, owner, deadlines, token) -> int | None:
+    """Read the locked, sealed terminal journal and return its recorded container count."""
     if pins is XARRAY4493:
         token = _XARRAY_TERMINAL_SEALED
-    directory = ordinary(directory, pins=pins)
-    with _lock(directory / 'lease-owner.lock'):
-        persisted = _read(directory, pins)
-        return (token is not None and lease.get('_active') is False
-                and terminal_owner_is_sealed(lease, pins=pins, token=token)
-                and persisted.get('terminal_seal') == lease['terminal_seal']
-                and persisted['owner'] == lease['owner'] == owner
-                and (persisted['deadline'], persisted['cleanup_deadline']) == lease['_deadlines'] == deadlines)
+    try:
+        directory = ordinary(directory, pins=pins)
+        with _lock(directory / 'lease-owner.lock'):
+            persisted = _read(directory, pins)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
+    if not (token is not None and lease.get('_active') is False
+            and terminal_owner_is_sealed(lease, pins=pins, token=token)
+            and persisted.get('terminal_seal') == lease['terminal_seal']
+            and persisted['terminal_seal']['owner'] == persisted['owner'] == lease['owner'] == owner
+            and persisted['closed'] is True
+            and persisted['cleanup_complete'] is True
+            and persisted['creation_in_flight'] is False
+            and persisted['creation_unknown'] is False
+            and all(row.get('removed') is True for row in persisted['containers'])
+            and (persisted['deadline'], persisted['cleanup_deadline']) == lease['_deadlines'] == deadlines):
+        return None
+    return len(persisted['containers'])
+
+
+def terminal_journal_matches(lease, *, directory, pins, owner, deadlines, token):
+    """Read the final journal under lock and bind it to the original runner."""
+    return sealed_container_count(
+        lease, directory=directory, pins=pins, owner=owner, deadlines=deadlines, token=token,
+    ) is not None
 
 
 def seal_xarray4493(lease):

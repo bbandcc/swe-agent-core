@@ -14,6 +14,7 @@ from agent.outcome import WorkflowOutcome
 from agent.runtime.budget import BudgetSnapshot, BudgetErrorCode
 from agent.runtime.checkpointing import checkpoint_serializer
 from agent.runtime.durable import DurableRunStatus, budget_record
+from agent.verification.contracts import VerificationCheckStatus, VerificationStatus
 from agent.verification.evaluation import AcceptanceReason, AcceptanceResult
 from agent.verification.workflow import workflow_acceptance
 
@@ -149,7 +150,26 @@ def terminal_audit(runner, result, config, request, pins, issues):
     attempts = state.get("verification_attempts", ())
     if not getattr(state.get("acceptance"), "accepted", False):
         expected = ("graph_outcome_not_accepted",) if attempts else ("no_native_attempts",)
-        if audit.resolved or audit.issues != expected or len(audit.bindings) != len(attempts):
+        normal_ok = (not audit.resolved and audit.issues == expected
+                     and len(audit.bindings) == len(attempts))
+        sealed_containers = getattr(runner, "sealed_container_count", None)
+        uncreated_ok = (
+            bool(attempts)
+            and not audit.resolved
+            and audit.issues == ("uncreated_terminal_verification_error",)
+            and len(audit.bindings) == len(attempts) - 1
+            and result.status is DurableRunStatus.COMPLETED
+            and result.error_code is None
+            and state.get("outcome") is WorkflowOutcome.FAILED
+            and state.get("verification_status") is VerificationStatus.VERIFICATION_ERROR
+            and attempts[-1].result is not None
+            and attempts[-1].result.status is VerificationCheckStatus.EXECUTION_ERROR
+            and attempts[-1].result.report is None
+            and attempts[-1].result.exit_code is None
+            and callable(sealed_containers)
+            and sealed_containers() == len(audit.bindings)
+        )
+        if not normal_ok and not uncreated_ok:
             return None, ("native_binding_conflict",)
     elif not audit.resolved or audit.issues:
         return None, ("native_binding_conflict",)
