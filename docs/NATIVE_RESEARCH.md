@@ -1,5 +1,20 @@
 # 原生候选研究边界
 
+## R12 固定四题 C11 正式封板（2026-12-31）
+
+源码与测试 `12f0b95943c5` 对应公开 `3d0a055310a3`，已通过[双平台 CI 52778705609](https://github.com/bbandcc/swe-agent-core/actions/runs/52778705609)。本地双套件同选 183 个显式目标，各收集 1,448 项，1,426 通过、22 跳过、0 失败。文档封板归档提交自身的双平台托管 CI 待推送后核验。
+
+| 固定题目 | 请求 | 候选与后置验证 |
+| --- | ---: | --- |
+| Sphinx-8435 | 19 | 修改 autodoc 类型提示逻辑；1 项 F2P 和 16 项 P2P 在候选检查中出现 `ERROR`，后置拒收 |
+| sklearn-13142 | 12 | 净零编辑；2 项 F2P 仍失败、54 项 P2P 保持通过 |
+| Pylint-7228 | 10 | 修改参数配置；2 项 F2P 仍失败、10 项 P2P 保持通过 |
+| Astropy-14995 | 12 | 净零编辑；1 项 F2P 仍失败、179 项 P2P 保持通过 |
+
+唯一一次 C11 计划、启动、完成均为 4，解决 0、排除 0。四份租约均封口，8 个容器均移除，前后 Docker 资源集合一致。53 请求保守结算 ¥0.355282，含预留峰值 ¥0.414582，未决预留为零。没有观察到响应截断、无效响应、编辑匹配拒绝或运行基础设施故障。Sphinx 的候选测试错误保留为拒收证据。
+
+C11 使用 `deepseek-v4-flash` 请求 ID、关闭思考，服务端实际权重未独立验证。有效候选不足是逐题直接原因。源码和轨迹还定位了文件窗口锚点、提示与工具参数、后置拒收反馈三处控制面改进机会，单轮四题无法分离这些因素与模型能力的因果贡献。C0 保持默认且独占 main16。R12 C0 早停、C11、main16、历史冻结账本和其他面板各用独立分母。
+
 ## R9 与 R10 的独立样本（2026-12-29）
 
 | 版本与策略 | 计划 / 启动 / 完成 | 解决 / 完成 | 请求 | 保守费用（元） | 终态证据 |
@@ -21,7 +36,7 @@
   - 2026-12-23 `ae5aca8` 固定 4 题五档对照（`C0`–`C4`，20/20 `COMPLETED`，`20/20 CLEANED/owner_sealed`，加首轮截断 `e2871f3` 共 21 题 / 206 请求 / `¥1.378520`）：五档均 `0/4` 且 `C1`–`C4` 费用高于 `C0` 26%–28%；
   - 2026-12-25 离线修复后在 `a74a82e`（`C0` `0/4`，56 请求 / `¥0.368630`，清零 `model_output_invalid` 与固定预留早停）→ `6f3dcff`（`C0` **`1/4`** 解出 `scikit-learn__scikit-learn-13142`，58 请求 / `¥0.368820`，`4/4` 到达 S1 且首击率 `57.1%`）→ `c222d8b`（CI [`51744458719`](https://github.com/bbandcc/swe-agent-core/actions/runs/51744458719)，`C0` `0/4` 43 请求 / `¥0.279236` vs `C3` `local_retry_limit=2` `0/4` 57 请求 / `¥0.354436`，`C3` 达成 `50%` `2/4` 局部编辑自纠转化并在 Astropy 触发 S2 拦截 2 项 P2P 回归，但同提交多耗 14 请求 / `¥0.075200` 且未提升解决数）。按消融协议 §3.3，**R7a–R7d 全部维持默认关闭（`OFF`）**，原生路径维持 `RepairPolicy.REGRESSION_ONLY`。完整私有归档见 `R8_STAGE_A_C0_6F3DCFF_REPORT.md` 与 `R8_C222D8B_C0_C3_REPORT.md`。
 - **`34fa73d` `main16` `C0` 16 题主评测（独立分母 `1/16 = 6.25%`，不与原 4 元账本 4 槽或阶段 A 4 题小样合并）**：
-  - 在批准跨批硬上限 `¥2.40`（单批 `--budget-cny 0.80`、单题 `¥0.20` / `20` 请求，2026-12-25 官方峰值价 `0.04/2/8`）内，使用 `deepseek-v4-flash`（`thinking="disabled"`、`max_output_tokens=2048`、R8 默认 `C0`、`semantic_config_digest=948b5b80...b4b5`，区别于通用夹具默认摘要 `a46a98fd...c2ba`）顺序跑完 `B1`–`B4` 全部 16 槽：`4/4` 批 `COMPLETED`、**`1/16` 解出**（`B2` `astropy__astropy-6938` 7 请求、`12,725 / 1,036` tokens、`¥0.033738`、S1 `["first"]` 修改 `astropy/io/fits/fitsrec.py`、`2/2` F2P `FAILED→PASSED` + `11/11` P2P `PASSED`、`accepted=true`、`audited=true`）、`207` 请求（`499,233 / 36,306` tokens、`usage_coverage=1.0`、`held_microcny=0`）、峰值保守总费用 **`¥1.288914`**（跨批余 `¥1.111086`）、**`13/16` 完成 `checked_sha256 == final_sha256` 字节审计比对（`B3.2`/`B3.4`/`B4.3` 的 `checked_sha256` 为空）、`16/16 CLEANED/owner_sealed` 清理封口**、32 行外部占槽账本 `main16-slots.jsonl`（16 对 `CLAIMED`/`FINISHED`）完整闭合、0 误收、0 `UNKNOWN` 支出。完整私有归档见 `R8_MAIN16_34FA73D_REPORT.md`。
+  - 在批准跨批硬上限 `¥2.40`（单批 `--budget-cny 0.80`、单题 `¥0.20` / `20` 请求，2026-12-25 官方峰值价 `0.04/2/8`）内，使用 `deepseek-v4-flash`（`thinking="disabled"`、`max_output_tokens=2048`、R8 默认 `C0`、`semantic_config_digest=948b5b80...b4b5`，区别于通用夹具默认摘要 `a46a98fd...c2ba`）顺序跑完 `B1`–`B4` 全部 16 槽：`4/4` 批 `COMPLETED`、**`1/16` 解出**（`B2` `astropy__astropy-6938` 7 请求、`12,725 / 1,036` tokens、`¥0.033738`、S1 `["first"]` 修改 `astropy/io/fits/fitsrec.py`、`2/2` F2P `FAILED→PASSED` + `11/11` P2P `PASSED`、`accepted=true`、`audited=true`）、`207` 请求（`499,233 / 36,306` tokens、`usage_coverage=1.0`、`held_microcny=0`）、峰值保守总费用 **`¥1.288914`**、**`13/16` 完成 `checked_sha256 == final_sha256` 字节审计比对（`B3.2`/`B3.4`/`B4.3` 的 `checked_sha256` 为空）、`16/16 CLEANED/owner_sealed` 清理封口**、32 行外部占槽账本 `main16-slots.jsonl`（16 对 `CLAIMED`/`FINISHED`）完整闭合、0 误收、0 `UNKNOWN` 支出。完整私有归档见 `R8_MAIN16_34FA73D_REPORT.md`。
 
 ### `34fa73d` `main16`（`B1`–`B4`，`C0`）16 题逐题与失败分类汇总
 

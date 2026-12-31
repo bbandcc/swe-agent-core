@@ -11,16 +11,18 @@ An engineering evolution of [`langtalks/swe-agent`](https://github.com/langtalks
 
 ---
 
-## What the runs changed
+## R0–R12 engineering closeout (2026-12-31)
+
+R0–R12 extended deterministic editing and baseline/post verification with an integer spending ledger, structured run outcomes, and pinned native evaluation with owner-sealed cleanup.
 
 - **R8** — On the fixed main16 cohort, default C0 resolved **1/16**. The accepted Astropy patch passed 2/2 previously failing tests and preserved 11/11 passing tests. The 20-task calibration below measures harness coverage separately.
 - **R9** — One format retry (C5) resolved **0/4**. Bounded test feedback (C4) resolved **0/3** started, with the fourth task blocked by the reservation gate.
 - **R10** — In the first C6 run, reasoning consumed the entire 4,096-token output allowance. One trial started, none finished and formal cleanup remained UNKNOWN. After classifying truncation as `model_output_truncated` and restoring failure cleanup, a separate C6 run finished all four trials with `CLEANED/owner_sealed` and **0/4** resolved.
-- **C8** — Compact plan extraction resolved **0/4**. Two extractions hit the limit and two structured responses were rejected. [The offline fix](https://github.com/bbandcc/swe-agent-core/commit/c6f2c9c6461cb08f4207b72958f603126d545938) aligns the first step with the ResearchStep tool, classifies malformed returns and reserves PlanStatus `no_changes` for already implemented work. No live retest followed.
+- **C8** — Compact plan extraction resolved **0/4**. Two extractions hit the limit and two structured responses were rejected. [The offline fix](https://github.com/bbandcc/swe-agent-core/commit/c6f2c9c6461cb08f4207b72958f603126d545938) aligns the first step with the ResearchStep tool, classifies malformed returns and reserves PlanStatus `no_changes` for already implemented work. That C8 configuration has no later live retest.
 - **R11** — [Ubuntu and Windows CI 52574620842](https://github.com/bbandcc/swe-agent-core/actions/runs/52574620842) passed for public snapshot `c989ad6` (source `b399bcbd`) covering control validation and edit parsing retries.
-- **R12** — Repair research receives anonymous verification summaries. Line and symbol reads favor the function body. Opt-in C11 combines two Architect rounds with overlapping evidence compression. The offline fixture retained the first clue. R12 awaits its own dual-platform CI and has no live benchmark result.
+- **R12** — Bounded retries address transient Windows candidate renames. Receipt validation distinguishes pre-container failures with a sealed lease from missing receipts for created containers. One fixed four-task C11 run finished **4/4** and sealed cleanup for all four tasks. It resolved **0/4** after 53 requests at a conservative **¥0.355282**, with zero observed infrastructure failure events, response truncations, or invalid model responses. The result measures execution reliability on this panel. Candidate quality is still limited in this non-thinking configuration, and three control-plane improvements are documented. [Per-task evidence](docs/NATIVE_RESEARCH.md)
 
-The supported selection contains **183 targets** and loads **1,438 unittest cases** locally. C0 remains the default and the only main16 arm.
+The code and tests at `12f0b95943c5` / public `3d0a055310a3` passed [Ubuntu and Windows CI 52778705609](https://github.com/bbandcc/swe-agent-core/actions/runs/52778705609). Both local suites collected **1,448 cases** across **183 explicit targets**, with **1,426 passed, 22 skipped, and 0 failed** per suite. The documentation and evidence closeout has its own hosted CI pending after publication. Main16, the frozen historical ledger, and each four-task panel use separate denominators. C0 remains the default and the only main16 arm.
 
 ## System Architecture
 
@@ -135,9 +137,9 @@ uv run --locked python -m tests.test_s5d2_ci_contract --suite pytest
 uv run --locked python -m compileall -q agent tests
 ```
 
-Both suites select **183 targets** defined in [tests/test_s5d2_ci_contract.py](tests/test_s5d2_ci_contract.py) (Wave 9/R9 local gate: `1,326/1,326` across both suites for `22882b8`), including the `XARRAY4094` mount checks, R8 ablation/runner checks, and the wheel smoke test. Run `uv run --locked python -m unittest tests.test_s5d1_installation` separately to check source inclusion, installed module origins, and 13 prompt resources (offline runs require a populated uv cache via `S5D1_UV_CACHE_DIR` or `UV_CACHE_DIR`). GitHub Actions executes the three gates above on Python 3.12 across `ubuntu-latest` and `windows-latest`; platform or capability skips remain visible and are never counted as PASS.
+Both suites select **183 targets** defined in [tests/test_s5d2_ci_contract.py](tests/test_s5d2_ci_contract.py), including the `XARRAY4094` mount checks, R8 ablation/runner checks, and the wheel smoke test. Run `uv run --locked python -m unittest tests.test_s5d1_installation` separately to check source inclusion, installed module origins, and 13 prompt resources (offline runs require a populated uv cache via `S5D1_UV_CACHE_DIR` or `UV_CACHE_DIR`). GitHub Actions executes the three gates above on Python 3.12 across `ubuntu-latest` and `windows-latest`; platform or capability skips remain visible and are never counted as PASS.
 
-The four R9 slices cover bounded verification feedback, reserving the final request for editing, detailed edit and per-stage request metrics, and one opt-in format retry (`C5`). Public snapshot [`e935cdc`](https://github.com/bbandcc/swe-agent-core/commit/e935cdc1074d722779b1cc2900b4e9d98b8ef1d1) passed the Ubuntu and Windows jobs of [CI `51894466279`](https://github.com/bbandcc/swe-agent-core/actions/runs/51894466279). The suite count comes from the R9 local gate record. The hosted receipt records job outcomes.
+The four R9 slices cover bounded verification feedback, reserving the final request for editing, detailed edit and per-stage request metrics, and one opt-in format retry (`C5`). Public snapshot [`e935cdc`](https://github.com/bbandcc/swe-agent-core/commit/e935cdc1074d722779b1cc2900b4e9d98b8ef1d1) passed the Ubuntu and Windows jobs of [CI `51894466279`](https://github.com/bbandcc/swe-agent-core/actions/runs/51894466279). The hosted receipt records job outcomes.
 
 ### 4. Optional Durable Runtime CLI & Provider Smoke Test
 
